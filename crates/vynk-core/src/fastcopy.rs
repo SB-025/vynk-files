@@ -4,7 +4,7 @@
 //! files that are only online, encrypted ones, too little space, no permission), it does nothing and Windows' engine does it all,
 //! with its questions. Each file is copied by Windows' own `CopyFileEx`, so dates, attributes and marks come along.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
@@ -113,6 +113,21 @@ fn lanes(p: &Path) -> usize {
     if r.is_err() || answer.IncursSeekPenalty { 1 } else { std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(4, 8) }
 }
 
+/// One file of each folder in turn: writers in the same folder only wait for each other (measured with `examples/smallcopy.rs`).
+fn spread(files: &mut Vec<Item>) {
+    let mut turns = HashMap::new();
+    let mut keyed: Vec<(usize, Item)> = std::mem::take(files)
+        .into_iter()
+        .map(|f| {
+            let turn = turns.entry(f.to.parent().map(Path::to_path_buf)).or_insert(0usize);
+            *turn += 1;
+            (*turn, f)
+        })
+        .collect();
+    keyed.sort_by_key(|(turn, _)| *turn); // keeps the order of the folders within a turn
+    files.extend(keyed.into_iter().map(|(_, f)| f));
+}
+
 /// How many bytes still fit where a folder is.
 pub(crate) fn room(p: &Path) -> Option<u64> {
     let mut free = 0;
@@ -184,7 +199,7 @@ fn finish_folder(f: &Item) {
 
 /// Copies everything into `dest`. None when this isn't for it and nothing was done.
 pub fn copy(sources: &[PathBuf], dest: &Path, progress: Progress) -> Option<(Report, Result<(), OpError>)> {
-    let plan = match plan(sources, dest, progress) {
+    let mut plan = match plan(sources, dest, progress) {
         Ok(p) => p.filter(|p| takes(dest, p))?,
         Err(e) => return Some((Report::default(), Err(e))),
     };
@@ -200,6 +215,9 @@ pub fn copy(sources: &[PathBuf], dest: &Path, progress: Progress) -> Option<(Rep
     let next = AtomicUsize::new(0);
     let over = &AtomicBool::new(false);
     let lanes = lanes(dest).min(sources.first().map_or(1, |s| lanes(s))).min(plan.files.len().max(1));
+    if lanes > 1 {
+        spread(&mut plan.files);
+    }
     std::thread::scope(|s| {
         let work = || {
             while shared.stop.load(Ordering::Relaxed) == 0 {
@@ -310,6 +328,14 @@ mod tests {
     }
 
     #[test]
+    fn takes_the_folders_in_turn() {
+        let item = |to: &str| Item { from: to.into(), to: to.into(), size: 0, modified: 0, attrs: 0 };
+        let mut files: Vec<Item> = [r"a\1", r"a\2", r"a\3", r"b\1", r"c\1", r"c\2"].map(item).into();
+        spread(&mut files);
+        assert_eq!(files.iter().map(|f| f.to.to_str().unwrap()).collect::<Vec<_>>(), [r"a\1", r"b\1", r"c\1", r"a\2", r"c\2", r"a\3"]);
+    }
+
+    #[test]
     fn stops() {
         let d = tempfile::tempdir().unwrap();
         fs::create_dir(d.path().join("to")).unwrap();
@@ -329,9 +355,14 @@ mod tests {
         for i in 0..5000 {
             fs::write(p("a").join(format!("{i}.txt")), vec![b'x'; 4000]).unwrap();
         }
+        for i in 0..5000 {
+            let folder = p("tree").join((i / 100).to_string());
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join(format!("{i}.txt")), vec![b'x'; 4000]).unwrap();
+        }
         fs::create_dir(p("large")).unwrap();
         fs::write(p("large").join("f"), vec![3; 1 << 30]).unwrap();
-        for what in ["a", "large"] {
+        for what in ["a", "tree", "large"] {
             for to in ["ours", "windows", "ours2"] {
                 let to = p(&format!("{what}-{to}"));
                 fs::create_dir(&to).unwrap();
