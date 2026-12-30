@@ -11,7 +11,7 @@ use crate::entry::Entry;
 use crate::ops::{OpError, Ui};
 use crate::paths::bad_name;
 use crate::repack::{self, Change};
-use crate::{packed, phone, remote};
+use crate::{bin, packed, phone, remote};
 
 type Res<T> = Result<T, ZipError>;
 
@@ -19,9 +19,13 @@ enum Spot {
     Archive(PathBuf, PathBuf),
     Remote(String, String),
     Phone(String, String),
+    Bin,
 }
 
 fn spot(path: &Path) -> Option<Spot> {
+    if bin::is(path) {
+        return Some(Spot::Bin);
+    }
     if let Some((n, i)) = remote::split(path) {
         return Some(Spot::Remote(n, i));
     }
@@ -36,6 +40,7 @@ pub fn far(path: &Path) -> Option<PathBuf> {
     match spot(path)? {
         Spot::Remote(n, _) => Some(Path::new(remote::ROOT).join(n)),
         Spot::Phone(n, _) => Some(Path::new(phone::ROOT).join(n)),
+        Spot::Bin => Some(bin::PLACE.into()),
         Spot::Archive(..) => None,
     }
 }
@@ -70,6 +75,7 @@ pub fn list(path: &Path) -> Option<Result<Vec<Entry>, String>> {
         Spot::Archive(f, i) => packed::open(&f).map_err(|e| e.to_string()).and_then(|p| p.list(&i).ok_or_else(|| "This folder isn't in the archive any more.".into())),
         Spot::Remote(n, i) => remote::list(&n, &i).map_err(|e| e.to_string()),
         Spot::Phone(n, i) => phone::list(&n, &i).map_err(|e| e.to_string()),
+        Spot::Bin => Ok(bin::list()),
     })
 }
 
@@ -124,6 +130,7 @@ pub fn borrow(paths: &[PathBuf], progress: Progress) -> Res<Vec<PathBuf>> {
 fn fetch(paths: &[PathBuf], to: &Path, progress: Progress) -> Res<Vec<PathBuf>> {
     let gone = || no("This isn't there any more, or was moved.");
     match spot(&paths[0]).ok_or_else(gone)? {
+        Spot::Bin => Err(gone()),
         Spot::Archive(f, _) => {
             let items: Vec<PathBuf> = paths.iter().filter_map(|p| p.strip_prefix(&f).ok().map(Into::into)).collect();
             packed::open(&f)?.take_out(&items, to, progress)
@@ -246,7 +253,7 @@ pub fn bring_back(id: u32, ui: Ui, progress: Progress) -> Result<Vec<(PathBuf, P
             phone::upload(&[copy], &n, dir, ui)?;
             Vec::new()
         }
-        None => return Err(changed()),
+        Some(Spot::Bin) | None => return Err(changed()),
     };
     if let (Ok(now), Some(o)) = (stamp(&origin), OUT.lock().iter_mut().find(|o| o.id == id)) {
         o.from = now;
@@ -279,6 +286,7 @@ pub fn act(act: Act, ui: Ui, progress: Progress) -> Result<Vec<(PathBuf, PathBuf
         return Err(OpError::Refused(why.into()));
     }
     match place.and_then(spot).ok_or_else(gone)? {
+        Spot::Bin => return Err(OpError::Refused("This can't be done in the Recycle Bin.".into())),
         Spot::Archive(f, i) => {
             let change = match act {
                 Act::Delete(items) => Change::Remove(items.iter().filter_map(|p| p.strip_prefix(&f).ok().map(Into::into)).collect()),

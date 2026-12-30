@@ -133,6 +133,18 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest: &Path, ui: Ui) -> Don
     })
 }
 
+/// The same, but quicker where nothing has to be asked. Windows' engine does the rest.
+pub fn transfer_fast(kind: Transfer, sources: &[PathBuf], dest: &Path, ui: Ui, progress: crate::archive::Progress) -> Done {
+    if kind == Transfer::Copy
+        && let Some(done) = crate::fastcopy::copy(sources, dest, progress)
+    {
+        return done;
+    }
+    // from here on Windows shows how far it is
+    progress(u64::MAX, 0);
+    transfer(kind, sources, dest, ui)
+}
+
 /// To the Recycle Bin. Where there is none (a USB stick, a share), Windows asks before deleting for good.
 pub fn recycle(items: &[PathBuf], ui: Ui) -> Done {
     perform(ui, FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING, |op| unsafe {

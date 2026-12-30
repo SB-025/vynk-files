@@ -26,8 +26,9 @@ export function ext(name: string): string {
 /** Files that open like folders. */
 export const isArchive = (name: string) => /.\.(zip|7z|rar|tar|tgz|tzst|tar\.(gz|zst))$/i.test(name);
 
-/** On a server, in a cloud account or on a phone. */
-export const isFar = (path: string) => /^\\\\vynk\.(remote|phone)\\/i.test(path);
+export const BIN = "\\\\vynk.bin\\Recycle Bin";
+/** On a server, in a cloud account, on a phone or in the Recycle Bin. */
+export const isFar = (path: string) => /^\\\\vynk\.(remote|phone|bin)\\/i.test(path);
 /** Not a plain folder on the disk. */
 export const isPlace = (path: string) => isFar(path) || path.split("\\").some(isArchive);
 
@@ -38,6 +39,15 @@ const convertible: [RegExp, [string, string][]][] = [
 ];
 /** What a file can be made into: ending and name. */
 export const formsFor = (name: string) => (convertible.find(([e]) => e.test(name))?.[1] ?? []).filter(([to]) => !name.toLowerCase().endsWith(`.${to}`));
+
+/** The archives that can be made: ending and name. */
+export const archives: [string, string][] = [["zip", "Zip: opens everywhere"], ["7z", "7z: the smallest"], ["tar.zst", "tar.zst: the quickest"], ["tar.gz", "tar.gz: for Linux and Mac"], ["tar", "tar: not made smaller"]];
+
+const groupWords: Record<string, string> = {
+  folders: "Folders", empty: "Empty", small: "Small (under 1 MB)", medium: "Medium (1 to 128 MB)", large: "Large (128 MB to 1 GB)", huge: "Huge (over 1 GB)", other: "Other files",
+  later: "In the future", today: "Today", yesterday: "Yesterday", "this week": "Earlier this week", "last week": "Last week", "this month": "Earlier this month", "last month": "Last month", "this year": "Earlier this year", "long ago": "Long ago",
+};
+export const groupName = (word: string) => groupWords[word] ?? word;
 
 /** Folders from the top down, each with its full path. */
 export function crumbs(path: string): { name: string; path: string }[] {

@@ -371,7 +371,7 @@ fn swap(file: &Path, before: &Path, ui: Ui) -> Result<PathBuf, OpError> {
 }
 
 /// From the Recycle Bin: the item is `$R...` there, beside a small `$I...` that says where it came from.
-fn restore(from: &Path, bin: &Path, ui: Ui) -> Result<(), OpError> {
+pub(crate) fn restore(from: &Path, bin: &Path, ui: Ui) -> Result<(), OpError> {
     let name = bin.file_name().unwrap_or_default().to_string_lossy().into_owned();
     put_back(from, bin, ui).map_err(|e| if exists(bin) { e } else { OpError::Refused("It isn't in the Recycle Bin any more.".into()) })?;
     if let Some(rest) = name.strip_prefix("$R") {

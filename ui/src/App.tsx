@@ -1,16 +1,17 @@
-import { ChartPie, CirclePlus, Copy, Folder, Home as HomeIcon, Pin, Plus, Settings as Cog, Sparkles, X } from "lucide-react";
+import { ChartPie, CirclePlus, Copy, Folder, Home as HomeIcon, Pin, Plus, Settings as Cog, Sparkles, Trash2, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type HomeInfo, type Place } from "./api";
 import Browser from "./Browser";
 import Connect from "./Connect";
-import { parseSearch, searchPath, title } from "./format";
+import { BIN, parseSearch, searchPath, title } from "./format";
 import { PlaceIcon } from "./icons";
 import Popup, { colours } from "./Popup";
 import Settings from "./Settings";
 import { Heading } from "./Letters";
 import { Duplicates, Space } from "./Tools";
-import { base, label, nextJob, useStep } from "./job";
+import { base, dragging, label, nextJob, report, useStep } from "./job";
 
 /** `history` holds folder paths; "" is Home. The engine knows a pane by its id. */
 type Pane = { id: number; history: string[]; at: number };
@@ -303,11 +304,44 @@ export default function App({ given }: { given: string | null }) {
     };
   }, []);
 
+  // ---------------------------------------------------------------- files dropped on the sidebar, a tab or another folder that shows
+  const [hint, setHint] = useState("");
+  const dropped = useRef((_files: string[], _to: string) => {});
+  dropped.current = (files, to) => {
+    const what = to === BIN ? "Moved # to the Recycle Bin." : `${dragging.from === null ? "Copied" : "Put"} # into ${title(to)}.`;
+    void runWork(to === BIN ? "Deleting" : `Copying to ${title(to)}`, (job) => api.dropFiles(pane.id, files, null, dragging.from !== null, job, to)).then((r) => report(say, r, what), say);
+  };
+  useEffect(() => {
+    let [lit, timer]: [Element | null, number] = [null, 0];
+    const light = (el: Element | null) => {
+      if (el === lit) return;
+      lit?.classList.remove("target");
+      clearTimeout(timer);
+      lit = el;
+      el?.classList.add("target");
+      const to = (el as HTMLElement | null)?.dataset.drop;
+      setHint(!to ? "" : to === BIN ? "Move to the Recycle Bin" : dragging.from !== null ? `Move to ${title(to)} (hold Ctrl to copy)` : `Copy to ${title(to)} (hold Shift to move)`);
+      // staying on a tab brings it to the front
+      const tab = Number((el as HTMLElement | null)?.dataset.tab ?? 0);
+      if (tab) timer = window.setTimeout(() => setState((s) => ({ ...s, active: tab })), 700);
+    };
+    const off = getCurrentWebview().onDragDropEvent(({ payload: p }) => {
+      if (p.type === "leave") return light(null);
+      const el = document.elementFromPoint(p.position.x / devicePixelRatio, p.position.y / devicePixelRatio)?.closest<HTMLElement>("[data-drop]") ?? null;
+      light(p.type === "drop" ? null : el);
+      if (p.type === "drop" && el?.dataset.drop && p.paths.length) dropped.current(p.paths, el.dataset.drop);
+    });
+    return () => (light(null), void off.then((f) => f()));
+  }, []);
+  /** Where files let go here are put. Not on Home, and not in a search. */
+  const takes = (path: string) => (parseSearch(path) ? "" : path);
+
   const side = (path: string, name: string, icon: React.ReactNode) => (
     <button
       key={path}
       className={herePath === path ? "side on" : "side"}
-      title={path || name}
+      title={path === BIN ? name : path || name}
+      data-drop={takes(path) || undefined}
       onClick={() => go(pane.id, path)}
       onAuxClick={(e) => e.button === 1 && openTab(path)}
     >
@@ -328,6 +362,8 @@ export default function App({ given }: { given: string | null }) {
             aria-selected={t.id === active}
             className={`tab${t.id === active ? " on" : ""}${t.pinned ? " pinned" : ""}`}
             title={tabHint(t)}
+            data-tab={t.id}
+            data-drop={takes(pathOf(t.panes[t.focus]))}
             onMouseDown={(e) => {
               if (e.button !== 0) return;
               dragged.current = t.id;
@@ -366,6 +402,7 @@ export default function App({ given }: { given: string | null }) {
         ))}
         <h2>Folders</h2>
         {home.places.map((p) => side(p.path, p.name, <PlaceIcon kind={p.kind} />))}
+        {side(BIN, "Recycle Bin", <Trash2 size={17} />)}
         <h2>Drives</h2>
         {home.drives.map((d) =>
           home.discs.includes(d.path) ? (
@@ -512,6 +549,7 @@ export default function App({ given }: { given: string | null }) {
           </div>
         </div>
       )}
+      {hint && <div className="drophint" role="status">{hint}</div>}
       {work.length > 0 && (
         <div className="works">
           {work.map((w) => <Progress key={w.job} {...w} />)}
@@ -533,6 +571,8 @@ export default function App({ given }: { given: string | null }) {
 function Progress({ job, label }: { job: number; label: string }) {
   const step = useStep(job);
   const [stopping, setStopping] = useState(false);
+  // Windows shows this one itself
+  if (step && step.done > 1e19) return null;
   return (
     <div className="work" role="status">
       <span>{stopping ? "Stopping…" : label}</span>

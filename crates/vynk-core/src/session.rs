@@ -20,7 +20,7 @@ use crate::tags;
 use crate::paths::verbatim;
 use crate::ask::Ask;
 use crate::search::{self, Scope};
-use crate::view::{ViewSpec, compute};
+use crate::view::{GroupBy, ViewSpec, compute, group_of};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,6 +55,13 @@ pub struct Row {
     pub note: Option<String>,
     /// Its colour.
     pub tag: Option<&'static str>,
+}
+
+/// Where the groups of the list begin.
+#[derive(Debug, Serialize)]
+pub struct Groups {
+    pub version: u64,
+    pub groups: Vec<(usize, String)>,
 }
 
 #[derive(Debug, Serialize)]
@@ -437,6 +444,22 @@ impl Session {
             })
             .collect();
         Rows { version, start, rows }
+    }
+
+    pub fn groups(&self) -> Groups {
+        let (entries, view, version) = self.shown();
+        let by = self.inner.lock().spec.group;
+        let mut groups: Vec<(usize, String)> = Vec::new();
+        if by != GroupBy::None {
+            let now = chrono::Local::now();
+            for (at, &i) in view.iter().enumerate() {
+                let g = group_of(&entries[i as usize], by, now).1;
+                if groups.last().is_none_or(|l| l.1 != g) {
+                    groups.push((at, g));
+                }
+            }
+        }
+        Groups { version, groups }
     }
 
     /// The rows look different now, though the files are the same.

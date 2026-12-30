@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type SortKey = "name" | "modified" | "type" | "size" | "match";
-export type ViewSpec = { sort: SortKey; desc: boolean; filter: string; showHidden: boolean };
+export type ViewSpec = { sort: SortKey; desc: boolean; filter: string; showHidden: boolean; group: GroupBy };
+export type GroupBy = "none" | "name" | "modified" | "type" | "size";
 export type Status = { tab: number; path: string; version: number; count: number; total: number; loading: boolean; error: string | null; limited: boolean; packed: string | null; far: string | null };
 export type Row = { id: number; name: string; dir: boolean; size: number; modified: number; hidden: boolean; folder: string | null; note: string | null; tag: string | null };
 export type Place = { kind: string; name: string; path: string };
@@ -34,6 +35,7 @@ export const api = {
   refresh: (tab: number) => invoke<void>("refresh", { tab }),
   setView: (tab: number, spec: ViewSpec) => invoke<void>("set_view", { tab, spec }),
   rows: (tab: number, start: number, end: number) => invoke<{ version: number; start: number; rows: Row[] }>("rows", { tab, start, end }),
+  groups: (tab: number) => invoke<{ version: number; groups: [number, string][] }>("groups", { tab }),
   range: (tab: number, a: number, b: number) => invoke<number[]>("range", { tab, a, b }),
   resync: (tab: number, ids: number[], focus: number | null) => invoke<{ ids: number[]; focus: number | null }>("resync", { tab, ids, focus }),
   locate: (tab: number, name: string) => invoke<Found>("locate", { tab, name }),
@@ -45,9 +47,13 @@ export const api = {
   newFolder: (tab: number, job: number) => invoke<string>("new_folder", { tab, job }),
   rename: (tab: number, id: number, name: string, job: number) => invoke<Outcome>("rename", { tab, id, name, job }),
   recycle: (tab: number, ids: number[], job: number) => invoke<Outcome>("recycle", { tab, ids, job }),
+  /** From the Recycle Bin; without ids, everything. */
+  restore: (tab: number, ids: number[]) => invoke<Outcome>("restore", { tab, ids }),
+  /** Deletes what is in the Recycle Bin for good; without ids, everything. False when it was stopped. */
+  erase: (tab: number, ids: number[], id: number) => invoke<boolean>("erase", { tab, ids, id }),
   copy: (tab: number, ids: number[], kind: "copy" | "move") => invoke<void>("copy", { tab, ids, kind }),
   paste: (tab: number, job: number) => invoke<Outcome>("paste", { tab, job }),
-  dropFiles: (tab: number, files: string[], folder: number | null, internal: boolean, job: number) => invoke<Outcome>("drop_files", { tab, files, folder, internal, job }),
+  dropFiles: (tab: number, files: string[], folder: number | null, internal: boolean, job: number, to: string | null = null) => invoke<Outcome>("drop_files", { tab, files, folder, internal, job, to }),
   windowsMenu: (tab: number, ids: number[]) => invoke<void>("windows_menu", { tab, ids }),
   sendTo: (tab: number, ids: number[], to: number, kind: "copy" | "move", job: number) => invoke<Outcome>("send_to", { tab, ids, to, kind, job }),
   undo: (again = false) => invoke<string>("undo", { again }),
@@ -73,7 +79,7 @@ export const api = {
   viewMap: (node: number) => invoke<Block | null>("view_map", { node }),
   fetch: (tab: number, ids: number[], look: boolean, id: number) => invoke<boolean>("fetch", { tab, ids, look, id }),
   unlock: (tab: number, id: number | null, password: string) => invoke<boolean>("unlock", { tab, id, password }),
-  zip: (tab: number, ids: number[], unpack: boolean, id: number) => invoke<string | null>("zip", { tab, ids, unpack, id }),
+  zip: (tab: number, ids: number[], unpack: boolean, id: number, kind = "zip") => invoke<string | null>("zip", { tab, ids, unpack, kind, id }),
   readSpace: (path: string, id: number) => invoke<SpaceView | null>("read_space", { path, id }),
   viewTypes: (node: number) => invoke<KindRow[] | null>("view_types", { node }),
   viewSpace: (node: number) => invoke<SpaceView | null>("view_space", { node }),

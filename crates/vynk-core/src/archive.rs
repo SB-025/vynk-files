@@ -1,4 +1,4 @@
-//! Making zip files. Nothing that exists is ever replaced. Reading archives is in `packed`.
+//! Making archives. Nothing that exists is ever replaced. Reading archives is in `packed`.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Read, Write};
@@ -74,8 +74,8 @@ pub fn save_new(dir: &Path, stem: &str, dot: &str, content: &[u8]) -> Res<PathBu
     Ok(path)
 }
 
-/// Packs `items` into a new zip file beside the first of them. Returns its path.
-pub fn pack(items: &[PathBuf], progress: Progress) -> Res<PathBuf> {
+/// Packs `items` into a new archive beside the first of them; `kind` is one of `KINDS`. Returns its path.
+pub fn pack(items: &[PathBuf], kind: &str, progress: Progress) -> Res<PathBuf> {
     let Some(first) = items.first() else { return Err(ZipError::Refused("Nothing is selected.".into())) };
     let dir = first.parent().ok_or_else(|| ZipError::Refused("A whole drive can't be packed.".into()))?;
     let mut names = std::collections::HashSet::new();
@@ -92,18 +92,137 @@ pub fn pack(items: &[PathBuf], progress: Progress) -> Res<PathBuf> {
         list.push((item.clone(), inside));
     }
     let stem = if items.len() == 1 && !first.is_dir() { first.file_stem() } else { first.file_name() }.unwrap_or_default().to_string_lossy();
-    let (path, file) = unique(dir, &stem, ".zip", create_new)?;
-    let make = || -> Res<()> {
-        let mut zip = ZipWriter::new(BufWriter::new(file));
-        write(&mut zip, &list, progress)?;
-        let file = zip.finish().map_err(|e| no("The zip file couldn't be finished", e))?;
-        file.into_inner().map_err(|e| no("The zip file couldn't be finished", e))?.sync_all().map_err(|e| no("The zip file couldn't be finished", e))
+    let dot = KINDS.iter().find(|k| **k == kind).ok_or_else(|| ZipError::Refused("VynK Files doesn't make this kind of archive.".into()))?;
+    let (path, file) = unique(dir, &stem, &format!(".{dot}"), create_new)?;
+    let cant = |e: io::Error| no("The archive couldn't be finished", e);
+    let to = BufWriter::with_capacity(1 << 20, file);
+    let r = match kind {
+        "zip" => (|| {
+            let mut zip = ZipWriter::new(to);
+            write(&mut zip, &list, progress)?;
+            zip.finish().map_err(|e| no("The archive couldn't be finished", e))
+        })(),
+        "7z" => write_7z(to, &list, progress),
+        "tar" => write_tar(to, &list, progress),
+        "tar.gz" => write_tar(flate2::write::GzEncoder::new(to, flate2::Compression::default()), &list, progress).and_then(|z| z.finish().map_err(cant)),
+        _ => zstd::Encoder::new(to, 6).and_then(|mut z| z.multithread(cores()).map(|()| z)).map_err(cant).and_then(|z| write_tar(z, &list, progress)).and_then(|z| z.finish().map_err(cant)),
     };
-    let r = make();
+    let r = r.and_then(|to| to.into_inner().map_err(|e| cant(e.into_error()))?.sync_all().map_err(cant));
     if r.is_err() {
         let _ = std::fs::remove_file(verbatim(&path)); // our own, half made
     }
     r.map(|()| path)
+}
+
+/// The archives that can be made, by their endings.
+pub const KINDS: [&str; 5] = ["zip", "7z", "tar", "tar.gz", "tar.zst"];
+
+fn cores() -> u32 {
+    std::thread::available_parallelism().map_or(2, |n| n.get() as u32).min(16)
+}
+
+/// A file that is opened only when its turn comes, and reports what was read of it.
+struct Reading<'a, 'b> {
+    item: &'a Item,
+    file: Option<File>,
+    told: &'a std::cell::RefCell<Told<'b>>,
+}
+struct Told<'b> {
+    done: u64,
+    total: u64,
+    progress: Progress<'b>,
+    /// Why it stopped, if it did.
+    why: Option<ZipError>,
+}
+impl Read for Reading<'_, '_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let mut told = self.told.borrow_mut();
+        let r = (|| {
+            if self.file.is_none() {
+                self.file = Some(File::open(verbatim(&self.item.from))?);
+            }
+            self.file.as_mut().map_or(Ok(0), |f| f.read(buf))
+        })();
+        let n = r.map_err(|e| {
+            told.why = Some(no(format!("\"{}\" can't be read, so no archive was made", self.item.inside), &e));
+            e
+        })?;
+        told.done += n as u64;
+        let (done, total) = (told.done, told.total);
+        if !(told.progress)(done, total) {
+            told.why = Some(ZipError::Cancelled);
+            return Err(io::Error::other("cancelled"));
+        }
+        if n == 0 {
+            self.file = None;
+        }
+        Ok(n)
+    }
+}
+
+fn write_7z<W: Write + io::Seek>(to: W, items: &[(PathBuf, String)], progress: Progress) -> Res<W> {
+    use sevenz_rust2::{ArchiveEntry, ArchiveWriter, SourceReader, encoder_options::Lzma2Options};
+    let all = gather(items, progress)?;
+    let total = all.iter().filter_map(|a| a.size).sum();
+    let told = std::cell::RefCell::new(Told { done: 0, total, progress, why: None });
+    let r = (|| {
+        let mut z = ArchiveWriter::new(to)?;
+        z.set_content_methods(vec![Lzma2Options::from_level_mt(5, cores(), 32 << 20).into()]);
+        let entry = |i: &Item| {
+            let mut e = if i.size.is_none() { ArchiveEntry::new_directory(&i.inside) } else { ArchiveEntry::new_file(&i.inside) };
+            e.has_last_modified_date = true;
+            e.last_modified_date = (((i.modified + 11_644_473_600_000).max(0) as u64) * 10_000).into();
+            e.has_stream = i.size.is_some_and(|s| s > 0);
+            e
+        };
+        // small files are packed together: much smaller, and quicker
+        let (mut group, mut bytes) = (Vec::new(), 0);
+        for i in &all {
+            if i.size.is_none_or(|s| s == 0) {
+                z.push_archive_entry::<Reading>(entry(i), None)?;
+                continue;
+            }
+            group.push(i);
+            bytes += i.size.unwrap_or(0);
+            if bytes > 256 << 20 {
+                z.push_archive_entries(group.iter().map(|i| entry(i)).collect(), group.drain(..).map(|item| SourceReader::new(Reading { item, file: None, told: &told })).collect())?;
+                bytes = 0;
+            }
+        }
+        if !group.is_empty() {
+            z.push_archive_entries(group.iter().map(|i| entry(i)).collect(), group.drain(..).map(|item| SourceReader::new(Reading { item, file: None, told: &told })).collect())?;
+        }
+        Ok::<W, sevenz_rust2::Error>(z.finish()?)
+    })();
+    r.map_err(|e| told.into_inner().why.unwrap_or_else(|| no("The archive couldn't be made", e)))
+}
+
+fn write_tar<W: Write>(to: W, items: &[(PathBuf, String)], progress: Progress) -> Res<W> {
+    let all = gather(items, progress)?;
+    let total = all.iter().filter_map(|a| a.size).sum();
+    let told = std::cell::RefCell::new(Told { done: 0, total, progress, why: None });
+    let r = (|| {
+        let mut t = tar::Builder::new(to);
+        for i in &all {
+            let mut h = tar::Header::new_gnu();
+            h.set_mtime((i.modified / 1000).max(0) as u64);
+            h.set_mode(if i.size.is_none() { 0o755 } else { 0o644 });
+            h.set_size(i.size.unwrap_or(0));
+            if i.size.is_none() {
+                h.set_entry_type(tar::EntryType::Directory);
+                t.append_data(&mut h, format!("{}/", i.inside), io::empty())?;
+                continue;
+            }
+            // the size stands before the content, so a file that is being written to is taken as long as it was
+            let mut from = Reading { item: i, file: None, told: &told }.take(i.size.unwrap_or(0));
+            t.append_data(&mut h, &i.inside, &mut from)?;
+            if from.limit() > 0 {
+                return Err(io::Error::other(format!("\"{}\" became shorter meanwhile", i.inside)));
+            }
+        }
+        t.into_inner()
+    })();
+    r.map_err(|e| told.into_inner().why.unwrap_or_else(|| no("The archive couldn't be made", e)))
 }
 
 /// A time in milliseconds as zip files keep it.
@@ -114,34 +233,49 @@ pub(crate) fn date(millis: i64) -> DateTime {
     date.unwrap_or_default()
 }
 
-/// Adds files and folders with everything in them, each under the name it is to have.
-pub(crate) fn write<W: Write + io::Seek>(zip: &mut ZipWriter<W>, items: &[(PathBuf, String)], progress: Progress) -> Res<()> {
-    // path on the disk, path in the zip, size (None for a folder), date
-    let mut all: Vec<(PathBuf, String, Option<u64>, i64)> = Vec::new();
+struct Item {
+    from: PathBuf,
+    /// Its path in the archive.
+    inside: String,
+    /// None for a folder.
+    size: Option<u64>,
+    modified: i64,
+}
+
+/// Files and folders with everything in them, each under the name it is to have.
+fn gather(items: &[(PathBuf, String)], progress: Progress) -> Res<Vec<Item>> {
+    let mut all = Vec::new();
+    let mut add = |from: PathBuf, inside: String, size: Option<u64>, modified: i64| all.push(Item { from, inside, size, modified });
     for (item, inside) in items {
         let meta = std::fs::symlink_metadata(verbatim(item)).map_err(|e| no(inside, e))?;
         let modified = crate::library::millis(&meta);
         if !meta.is_dir() {
-            all.push((item.clone(), inside.clone(), Some(meta.len()), modified));
+            add(item.clone(), inside.clone(), Some(meta.len()), modified);
             continue;
         }
         let mut folders = vec![(item.clone(), inside.clone(), modified)];
         while let Some((folder, inside, modified)) = folders.pop() {
             let mut found: Vec<Entry> = Vec::new();
             list_dir(&folder, 1024, &|| false, &mut |b| found.extend(b)).map_err(|e| no(&inside, e))?;
-            all.push((folder.clone(), inside.clone(), None, modified));
+            add(folder.clone(), inside.clone(), None, modified);
             for e in found.into_iter().filter(|e| e.attrs & REPARSE == 0 || !e.is_dir()) {
                 let (path, to) = (e.path(&folder), format!("{inside}/{}", e.name));
-                if e.is_dir() { folders.push((path, to, e.modified)) } else { all.push((path, to, Some(e.size), e.modified)) }
+                if e.is_dir() { folders.push((path, to, e.modified)) } else { add(path, to, Some(e.size), e.modified) }
             }
             if !progress(0, 0) {
                 return Err(ZipError::Cancelled);
             }
         }
     }
-    let total = all.iter().filter_map(|a| a.2).sum();
+    Ok(all)
+}
+
+/// Adds files and folders with everything in them to a zip.
+pub(crate) fn write<W: Write + io::Seek>(zip: &mut ZipWriter<W>, items: &[(PathBuf, String)], progress: Progress) -> Res<()> {
+    let all = gather(items, progress)?;
+    let total = all.iter().filter_map(|a| a.size).sum();
     let mut done = 0;
-    for (from, name, size, modified) in &all {
+    for Item { from, inside: name, size, modified } in &all {
         let ext = from.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
         let how = if PACKED.contains(&ext.as_str()) { CompressionMethod::Stored } else { CompressionMethod::Deflated };
         let o = SimpleFileOptions::default().compression_method(how).large_file(size.unwrap_or(0) >= 0xF000_0000).last_modified_time(date(*modified));
@@ -200,9 +334,9 @@ mod tests {
         let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
         fs::File::options().write(true).open(p("b.txt")).unwrap().set_modified(when).unwrap();
         let mut last = (0, 0);
-        let zip = pack(&[p("a"), p("b.txt")], &mut |a, b| { last = (a, b); true }).unwrap();
+        let zip = pack(&[p("a"), p("b.txt")], "zip", &mut |a, b| { last = (a, b); true }).unwrap();
         assert_eq!((zip.clone(), last), (p("a.zip"), (5001, 5001)));
-        assert_eq!(pack(&[p("a")], &mut |_, _| true).unwrap(), p("a (2).zip"));
+        assert_eq!(pack(&[p("a")], "zip", &mut |_, _| true).unwrap(), p("a (2).zip"));
         let out = unpack(&zip, &mut |_, _| true).unwrap();
         assert_eq!(out, p("a (2)"), "beside the folder that is there, not over it");
         assert_eq!(fs::read_to_string(out.join("a/deep/ünï.txt")).unwrap().len(), 5000);
@@ -210,8 +344,33 @@ mod tests {
         assert_eq!(fs::metadata(out.join("b.txt")).unwrap().modified().unwrap(), when);
         // a single folder in it is not put in another one
         assert!(unpack(&p("a (2).zip"), &mut |_, _| true).unwrap().join("deep").is_dir());
-        assert!(matches!(pack(&[p("a")], &mut |_, _| false), Err(ZipError::Cancelled)) && !p("a (3).zip").exists());
+        assert!(matches!(pack(&[p("a")], "zip", &mut |_, _| false), Err(ZipError::Cancelled)) && !p("a (3).zip").exists());
         assert!(matches!(unpack(&zip, &mut |_, _| false), Err(ZipError::Cancelled)) && !p("a (4)").exists());
+    }
+
+    #[test]
+    fn makes_every_kind() {
+        let d = tempfile::tempdir().unwrap();
+        let p = |s: &str| d.path().join(s);
+        fs::create_dir_all(p("a/deep/empty")).unwrap();
+        fs::write(p("a/deep/ünï.txt"), "text ".repeat(50_000)).unwrap();
+        let noise: Vec<u8> = (0..3_000_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        fs::write(p("a/noise.bin"), &noise).unwrap();
+        fs::write(p("a/zero"), "").unwrap();
+        fs::write(p("b.txt"), "b").unwrap();
+        for kind in KINDS {
+            let made = pack(&[p("a"), p("b.txt")], kind, &mut |_, _| true).unwrap_or_else(|e| panic!("{kind}: {e}"));
+            assert_eq!(made, p(&format!("a.{kind}")));
+            let out = unpack(&made, &mut |_, _| true).unwrap_or_else(|e| panic!("{kind}: {e}"));
+            assert_eq!(fs::read_to_string(out.join("a/deep/ünï.txt")).unwrap().len(), 250_000, "{kind}");
+            assert!(fs::read(out.join("a/noise.bin")).unwrap() == noise && out.join("a/deep/empty").is_dir() && fs::read(out.join("a/zero")).unwrap().is_empty());
+            // Windows itself can read it too
+            let listed = std::process::Command::new(r"C:\Windows\System32\tar.exe").arg("-tf").arg(&made).output().unwrap();
+            assert!(listed.status.success() && String::from_utf8_lossy(&listed.stdout).contains("a/noise.bin"), "{kind}");
+            fs::remove_file(&made).unwrap();
+            assert!(matches!(pack(&[p("a")], kind, &mut |done, _| done == 0), Err(ZipError::Cancelled)), "{kind}");
+            assert!(!made.exists());
+        }
     }
 
     #[test]

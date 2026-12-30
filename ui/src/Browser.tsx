@@ -1,14 +1,17 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Columns2, GitCompareArrows, Info, Eye, EyeOff, FolderPlus, LayoutGrid, List, RotateCw, Search, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Columns2, Columns3, GitCompareArrows, Info, Eye, EyeOff, FolderPlus, LayoutGrid, List, RotateCw, Rows3, Search, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Ask, Say, Tool, Work } from "./App";
-import { api, type Difference, type HomeInfo, type Outcome, type Row, type SortKey, type Status, type ViewSpec } from "./api";
-import { count, crumbs, ext, formsFor, isArchive, isFar, isPlace, items, join, parent, parseSearch, searchPath, size, title, when } from "./format";
+import { api, type Difference, type GroupBy, type HomeInfo, type Outcome, type Row, type SortKey, type Status, type ViewSpec } from "./api";
+import { archives, BIN, count, crumbs, ext, formsFor, groupName, isArchive, isFar, isPlace, items, join, parent, parseSearch, searchPath, size, title, when } from "./format";
 import Home from "./Home";
 import Rename from "./Rename";
 import Details from "./Details";
+import Column from "./Column";
+import { dragging, report } from "./job";
+import { Lines } from "./lines";
 import Password from "./Password";
 import Popup, { type Item } from "./Popup";
 import Preview, { Thumb } from "./Preview";
@@ -21,20 +24,17 @@ const PAGE = 200;
 const TILE = { width: 132, height: 142 };
 const EMPTY: Status = { tab: 0, path: "", version: 0, count: 0, total: 0, loading: false, error: null, limited: false, packed: null, far: null };
 
-/** The pane whose files are being dragged: a drop back into this window moves instead of copies. */
-let draggingFrom: number | null = null;
-
 type Selection = { ids: Set<number>; anchor: number; focus: number; focusId: number | null };
 const NONE: Selection = { ids: new Set(), anchor: 0, focus: 0, focusId: null };
 
-const savedView = (): Pick<ViewSpec, "sort" | "desc" | "showHidden"> => {
+const savedView = (): Pick<ViewSpec, "sort" | "desc" | "showHidden" | "group"> => {
   try {
     const v = JSON.parse(localStorage.getItem("view") ?? "");
-    if (["name", "modified", "type", "size"].includes(v.sort)) return { sort: v.sort, desc: !!v.desc, showHidden: !!v.showHidden };
+    if (["name", "modified", "type", "size"].includes(v.sort)) return { sort: v.sort, desc: !!v.desc, showHidden: !!v.showHidden, group: ["name", "modified", "type", "size"].includes(v.group) ? v.group : "none" };
   } catch {
     // nothing saved yet
   }
-  return { sort: "name", desc: false, showHidden: false };
+  return { sort: "name", desc: false, showHidden: false, group: "none" };
 };
 
 type Props = {
@@ -83,7 +83,14 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
   const [locked, setLocked] = useState<{ id: number | null; name: string; done: (open: boolean) => void } | null>(null);
   const [past, setPast] = useState<Row | null | undefined>(undefined);
   const [understood, setUnderstood] = useState("");
-  const [tiles, setTiles] = useState(() => localStorage.getItem("tiles") === "1");
+  const [look, setLook] = useState<"list" | "tiles" | "columns">(() => (localStorage.getItem("look") as "list") ?? (localStorage.getItem("tiles") === "1" ? "tiles" : "list"));
+  const lookLike = (to: typeof look) => (localStorage.setItem("look", to), setLook(to));
+  const bin = path === BIN;
+  const tiles = look === "tiles";
+  const columns = look === "columns" && !search && !bin;
+  const [groups, setGroups] = useState<[number, string][]>([]);
+  /** A second menu: how to group, or what archive to make. */
+  const [choice, setChoice] = useState<{ x: number; y: number; list: Item[] } | null>(null);
   const [width, setWidth] = useState(800);
   const [aside, setAside] = useState(() => localStorage.getItem("details") === "1");
   const [marks, setMarks] = useState<Map<number, Difference>>(new Map());
@@ -157,7 +164,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       if (from) api.stop(tab).catch(say);
       return;
     }
-    const fresh: ViewSpec = { ...savedView(), filter: "", ...(search && { sort: "match", desc: false }) };
+    const fresh: ViewSpec = { ...savedView(), filter: "", ...(search && { sort: "match", desc: false }), ...(path === BIN && { sort: "modified", desc: true }) };
     setSpec(fresh);
     if (search) {
       api.search(tab, path, search.base, search.text, fresh).then(accept, say);
@@ -168,8 +175,8 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
   const changeView = (part: Partial<ViewSpec>) => {
     const next = { ...now.current.spec, ...part };
     setSpec(next);
-    const saved = search ? savedView() : next;
-    localStorage.setItem("view", JSON.stringify({ sort: saved.sort, desc: saved.desc, showHidden: next.showHidden }));
+    const saved = search || bin ? savedView() : next;
+    localStorage.setItem("view", JSON.stringify({ sort: saved.sort, desc: saved.desc, showHidden: next.showHidden, group: next.group }));
     // hidden folders were not looked into, so this needs a new search
     if (search && part.showHidden !== undefined) api.search(tab, path, search.base, search.text, next).then(accept, say);
     else if (path) api.setView(tab, next).catch(say);
@@ -181,8 +188,16 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
   /** Items beside each other: one in the list, several in the picture view. */
   const across = tiles ? Math.max(1, Math.floor((width - 16) / TILE.width)) : 1;
   const rowHeight = tiles ? TILE.height : ROW;
-  const virtual = useVirtualizer({ count: Math.ceil(total / across), getScrollElement: () => scroller.current, estimateSize: () => rowHeight, overscan: tiles ? 2 : 12 });
-  useLayoutEffect(() => virtual.measure(), [virtual, rowHeight, across]);
+  const grouped = spec.group !== "none" && !!path;
+  const lines = useMemo(() => new Lines(total, across, grouped ? groups : []), [total, across, grouped, groups]);
+  const virtual = useVirtualizer({ count: lines.count, getScrollElement: () => scroller.current, estimateSize: (i) => ("name" in lines.at(i) ? ROW + 6 : rowHeight), overscan: tiles ? 2 : 12 });
+  useLayoutEffect(() => virtual.measure(), [virtual, rowHeight, lines]);
+  useEffect(() => {
+    if (!grouped || status.path !== path) return setGroups((g) => (g.length ? [] : g));
+    let stale = false;
+    api.groups(tab).then((g) => stale || setGroups(g.groups), () => {});
+    return () => void (stale = true);
+  }, [tab, path, status.path, status.version, grouped, spec.group]);
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -190,9 +205,9 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     watch.observe(el);
     return () => watch.disconnect();
   }, [path === ""]);
-  const shown = virtual.getVirtualItems();
-  const first = (shown[0]?.index ?? 0) * across;
-  const last = Math.min(((shown.at(-1)?.index ?? -1) + 1) * across, total) - 1;
+  const shown = virtual.getVirtualItems().filter((v) => v.index < lines.count).map((v) => ({ y: v.start, line: v.index, ...(lines.at(v.index) as { name?: string; from?: number; to?: number }) }));
+  const first = shown.find((l) => l.from !== undefined)?.from ?? 0;
+  const last = (shown.findLast((l) => l.to !== undefined)?.to ?? 0) - 1;
 
   if (cache.current.path !== status.path) cache.current = { path: status.path, version: -1, rows: new Map(), asked: new Set() };
   useEffect(() => {
@@ -215,7 +230,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
   }, [tab, status.version, first, last, say]);
 
   // ---------------------------------------------------------------- selection
-  const focusRow = useCallback((at: number) => virtual.scrollToIndex(Math.floor(at / across), { align: "auto" }), [virtual, across]);
+  const focusRow = useCallback((at: number) => virtual.scrollToIndex(lines.lineOf(at), { align: "auto" }), [virtual, lines]);
 
   const pickOnly = useCallback(
     (at: number, id: number) => {
@@ -284,11 +299,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
   /** Runs a file operation and offers to undo it, where that helps. */
   const operate = (f: () => Promise<Outcome>, what?: string) =>
     attempt(async () => {
-      const r = await f();
-      if (r.kept) return say("Copied. The originals are still where they were.", r.undoable > 0);
-      const n = `${count(r.undoable)} ${r.undoable === 1 ? "item" : "items"}`;
-      if (r.lost) say(`${count(r.lost)} ${r.lost === 1 ? "item" : "items"} can't be undone: replaced a file, joined a folder or deleted for good.`);
-      else if (what && r.undoable) say(what.replace("#", n), true);
+      report(say, await f(), what);
     });
   const askPassword = (id: number | null, name: string) =>
     new Promise<boolean>((done) => setLocked({ id, name, done: (open) => (setLocked(null), done(open), scroller.current?.focus()) }));
@@ -317,6 +328,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
   const chosen = () => [...selection.current.ids];
   const fullPath = (row: Row) => join(row.folder ?? path, row.name);
   const openRow = (row: Row) => {
+    if (bin) return say("Restore it first, then it can be opened.");
     if (row.dir || (!away && isArchive(row.name))) return go(tab, fullPath(row));
     void attempt(async () => {
       if (!(await fetched([row.id], true))) return;
@@ -325,12 +337,12 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     });
   };
   const rowOf = (id: number) => [...cache.current.rows.values()].find((r) => r.id === id);
-  const makeZip = (unpack: boolean) => {
+  const makeZip = (unpack: boolean, kind = "zip") => {
     const ids = packed ? [] : chosen();
     const row = ids.length === 1 ? rowOf(ids[0]) : undefined;
     const from = packed ? title(packed) : (row?.name ?? "");
     return attempt(async () => {
-      const name = await secured(row?.id ?? null, from, () => work(unpack ? `Unpacking ${from}` : "Making a zip file", (job) => api.zip(tab, ids, unpack, job)));
+      const name = await secured(row?.id ?? null, from, () => work(unpack ? `Unpacking ${from}` : `Making a ${kind} file`, (job) => api.zip(tab, ids, unpack, job, kind)));
       if (!name) return say("Cancelled.");
       if (packed) go(tab, join(parent(packed), name));
       else if (now.current.path === path && !search) pending.current = { name };
@@ -357,22 +369,31 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     },
     copy: () => chosen().length && attempt(async () => (await fetched(chosen())) && api.copy(tab, chosen(), "copy")),
     cut: () => chosen().length && attempt(() => api.copy(tab, chosen(), "move")),
-    paste: () => operate(() => changing(packed ? inArchive : "Copying", !!away, (job) => api.paste(tab, job)), packed ? "Added to the archive." : undefined),
+    paste: () => operate(() => changing(packed ? inArchive : "Copying", true, (job) => api.paste(tab, job)), packed ? "Added to the archive." : undefined),
     duplicate: () => !search && chosen().length && operate(() => api.duplicate(tab, chosen()), "Copied #."),
     tag: (colour: string | null) =>
       chosen().length && attempt(async () => {
         await api.setTag(tab, chosen(), colour);
         if (search?.text.startsWith("tag:")) await act.refresh();
       }),
+    restore: (all = false) => (all || chosen().length) && operate(() => api.restore(tab, all ? [] : chosen()), "Restored #."),
+    erase: async (all = false) => {
+      const ids = all ? [] : chosen();
+      if (!all && !ids.length) return;
+      const what = all ? "everything in the Recycle Bin" : ids.length === 1 ? `“${rowOf(ids[0])?.name ?? "this"}”` : items(ids.length);
+      if (!(await ask(`Delete ${what} for good?`, "This can’t be undone.", "Delete for good"))) return;
+      await attempt(async () => say((await work("Deleting for good", (job) => api.erase(tab, ids, job))) ? "Deleted for good." : "Stopped. What was deleted until then is gone."));
+    },
     recycle: async () => {
       const ids = chosen();
       if (!ids.length) return;
+      if (bin) return act.erase();
       const what = ids.length === 1 ? `“${rowOf(ids[0])?.name ?? "this"}”` : items(ids.length);
       if (far && !(await ask(`Delete ${what}?`, `There is no Recycle Bin on ${title(far)}. This can’t be undone.`, "Delete for good"))) return;
       await operate(() => changing(packed ? inArchive : "Deleting", !!away, (job) => api.recycle(tab, ids, job)), packed ? "Deleted from the archive." : "Moved # to the Recycle Bin.");
     },
-    copyOver: () => other && chosen().length && operate(async () => ((await fetched(chosen())) ? changing(`Copying to ${title(other.path)}`, isPlace(other.path), (job) => api.sendTo(tab, chosen(), other.id, "copy", job)) : { done: false, undoable: 0, lost: 0, kept: false }), isPlace(other.path) ? `Copied to ${title(other.path)}.` : `Copied # to ${title(other.path)}.`),
-    moveOver: () => other && chosen().length && operate(() => changing(`Copying to ${title(other.path)}`, isPlace(other.path), (job) => api.sendTo(tab, chosen(), other.id, "move", job)), `Moved # to ${title(other.path)}.`),
+    copyOver: () => other && chosen().length && operate(async () => ((await fetched(chosen())) ? changing(`Copying to ${title(other.path)}`, true, (job) => api.sendTo(tab, chosen(), other.id, "copy", job)) : { done: false, undoable: 0, lost: 0, kept: false }), isPlace(other.path) ? `Copied to ${title(other.path)}.` : `Copied # to ${title(other.path)}.`),
+    moveOver: () => other && chosen().length && operate(() => changing(`Copying to ${title(other.path)}`, true, (job) => api.sendTo(tab, chosen(), other.id, "move", job)), `Moved # to ${title(other.path)}.`),
     versions: () => {
       const row = chosen().length === 1 ? rowOf(chosen()[0]) : undefined;
       if (row && !row.dir) setPast(row);
@@ -385,13 +406,19 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     space: () => openTool({ kind: "space", path }),
     duplicates: () => openTool({ kind: "duplicates", path }),
     zip: () => makeZip(false),
+    archive: () => {
+      const at = menu;
+      if (at) setChoice({ x: at.x, y: at.y, list: archives.map(([kind, name]) => [name, "", () => makeZip(false, kind)]) });
+    },
+    group: (x: number, y: number) =>
+      setChoice({ x, y, list: ([["none", "No groups"], ["name", "By name"], ["modified", bin ? "By day deleted" : "By date"], ["type", "By type"], ["size", "By size"]] as [GroupBy, string][]).map(([by, name]) => [name, spec.group === by ? "✓" : "", () => changeView({ group: by })]) }),
     unzip: () => makeZip(true),
     preview: async () => {
       const id = selection.current.focusId;
-      if (!peek && id !== null && away && (rowOf(id)?.dir || !(await fetched([id], true)))) return;
+      if (!peek && id !== null && away && !bin && (rowOf(id)?.dir || !(await fetched([id], true)))) return;
       setPeek((on) => !on && id !== null);
     },
-    rename: () => (chosen().length === 1 ? setRenaming(chosen()[0]) : chosen().length > 1 && (away ? say("Here, items are renamed one at a time.") : setRenames(chosen()))),
+    rename: () => (bin ? say("Restore it first, then it can be renamed.") : chosen().length === 1 ? setRenaming(chosen()[0]) : chosen().length > 1 && (away ? say("Here, items are renamed one at a time.") : setRenames(chosen()))),
     location: () => {
       const row = chosen().length === 1 ? rowOf(chosen()[0]) : undefined;
       if (!row?.folder) return;
@@ -399,7 +426,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       go(tab, row.folder);
     },
     newFolder: () =>
-      !search && attempt(async () => {
+      !search && !bin && attempt(async () => {
         const name = await changing(inArchive, !!away, (job) => api.newFolder(tab, job));
         const found = await api.locate(tab, name);
         if (found) {
@@ -449,7 +476,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       e.preventDefault();
       f();
     };
-    if (forms) return;
+    if (forms || choice) return;
     if (menu) {
       if (k === "Escape") does(() => setMenu(null));
       return;
@@ -485,10 +512,15 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     const focused = () => (selection.current.focusId === null ? -1 : selection.current.focus);
     const extend = e.shiftKey;
     const to = (where: (at: number) => number) => queue(() => moveTo(where(focused()), extend));
-    if (k === "ArrowDown") return to((at) => at + across);
-    if (k === "ArrowUp") return to((at) => (at < across ? Math.max(at, 0) : at - across));
+    if (k === "ArrowDown") return to((at) => (at < 0 ? 0 : lines.beside(at, 1)));
+    if (k === "ArrowUp") return to((at) => (at < 0 ? 0 : lines.beside(at, -1)));
     if (tiles && k === "ArrowRight") return to((at) => at + 1);
     if (tiles && k === "ArrowLeft") return to((at) => at - 1);
+    if (columns && k === "ArrowRight") return queue(() => {
+      const row = selection.current.focusId === null ? undefined : rowOf(selection.current.focusId);
+      if (row?.dir) go(tab, fullPath(row));
+    });
+    if (columns && k === "ArrowLeft") return does(() => crumbs(path).length > 1 && go(tab, parent(path)));
     if (k === " ") return queue(() => act.preview());
     if (k === "PageDown") return to((at) => at + page);
     if (k === "PageUp") return to((at) => at - page);
@@ -533,7 +565,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     }
     if (e.button === 1) {
       e.preventDefault();
-      if (row.dir) openTab(fullPath(row));
+      if (row.dir && !bin) openTab(fullPath(row));
       return;
     }
     if (e.shiftKey) return void attempt(() => extendTo(at));
@@ -557,8 +589,9 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     const move = (m: MouseEvent) => {
       if (Math.hypot(m.clientX - x, m.clientY - y) < 6) return;
       stop();
-      if (!away) draggingFrom = tab; // from elsewhere it is always a copy
-      void attempt(async () => (await fetched(ids)) && api.dragOut(tab, ids)).then(() => setTimeout(() => (draggingFrom = null), 300));
+      if (bin) return;
+      if (!away) dragging.from = tab; // from elsewhere it is always a copy
+      void attempt(async () => (await fetched(ids)) && api.dragOut(tab, ids)).then(() => setTimeout(() => (dragging.from = null), 300));
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
@@ -566,7 +599,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
 
   const dropped = useRef((_files: string[], _folder: number | null) => {});
   dropped.current = (files, folder) => {
-    void operate(() => changing(packed ? inArchive : "Copying", !!away, (job) => api.dropFiles(tab, files, folder, draggingFrom !== null, job)), packed ? "Added to the archive." : undefined);
+    void operate(() => changing(packed ? inArchive : "Copying", true, (job) => api.dropFiles(tab, files, folder, dragging.from !== null, job)), packed ? "Added to the archive." : undefined);
   };
   useEffect(() => {
     if (!visible || !path) return;
@@ -575,7 +608,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       if (!el || !scroller.current?.contains(el)) return null;
       const row = el.closest<HTMLElement>("[data-folder]");
       const id = row ? Number(row.dataset.folder) : null;
-      if (id !== null && draggingFrom === tab && selection.current.ids.has(id)) return null;
+      if (id !== null && dragging.from === tab && selection.current.ids.has(id)) return null;
       return { id, name: row?.dataset.name ?? title(path) };
     };
     const off = getCurrentWebview().onDragDropEvent(({ payload: p }) => {
@@ -640,7 +673,16 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       {text && <button aria-label="Clear search" onClick={clearSearch}><X size={14} /></button>}
     </label>
   );
-  const headers: [SortKey, string][] = [["name", "Name"], ["modified", "Modified"], ["type", "Type"], ["size", "Size"]];
+  /** Folders beside the open one, in the view with columns: the way here, and what is in the chosen folder. */
+  const chosenRow = sel.ids.size === 1 ? rowOf([...sel.ids][0]) : undefined;
+  const ahead = columns && !far && chosenRow?.dir ? fullPath(chosenRow) : null;
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => void (columns && strip.current?.scrollTo({ left: strip.current.scrollWidth })), [columns, path, ahead]);
+  const stepTo = useCallback((folder: string, item: string | null) => {
+    arrive.current = item;
+    if (folder !== now.current.path) go(tab, folder);
+  }, [go, tab]);
+  const headers: [SortKey, string][] = [["name", "Name"], ["modified", bin ? "Deleted" : "Modified"], ["type", "Type"], ["size", "Size"]];
 
   return (
     <section className={`browser${other ? " half" : ""}${active ? " active" : ""}`} aria-hidden={!visible} onMouseDownCapture={focusPane}>
@@ -653,7 +695,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
         {path && searchBox}
         {path && (
           <>
-            <button className="icon" aria-label="New folder" disabled={!!search || fixed} title="New folder (Ctrl+Shift+N)" onClick={act.newFolder}><FolderPlus size={17} /></button>
+            <button className="icon" aria-label="New folder" disabled={!!search || fixed || bin} title="New folder (Ctrl+Shift+N)" onClick={act.newFolder}><FolderPlus size={17} /></button>
             <button className="icon" aria-label="Show hidden items" aria-pressed={spec.showHidden} title={spec.showHidden ? "Hide hidden items" : "Show hidden items"} onClick={() => changeView({ showHidden: !spec.showHidden })}>
               {spec.showHidden ? <Eye size={17} /> : <EyeOff size={17} />}
             </button>
@@ -661,13 +703,12 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
               className="icon"
               aria-label={tiles ? "Show as a list" : "Show as pictures"}
               title={tiles ? "Show as a list" : "Show as pictures"}
-              onClick={() => {
-                localStorage.setItem("tiles", tiles ? "0" : "1");
-                setTiles(!tiles);
-              }}
+              onClick={() => lookLike(tiles ? "list" : "tiles")}
             >
               {tiles ? <List size={17} /> : <LayoutGrid size={17} />}
             </button>
+            <button className="icon" aria-label="Show in columns" aria-pressed={look === "columns"} title={look === "columns" ? "Show as a list" : "Show in columns"} onClick={() => lookLike(look === "columns" ? "list" : "columns")}><Columns3 size={17} /></button>
+            <button className="icon" aria-label="Group" aria-pressed={grouped} title="Group the items" onClick={(e) => act.group(e.currentTarget.getBoundingClientRect().left, e.currentTarget.getBoundingClientRect().bottom + 4)}><Rows3 size={17} /></button>
             <button className="icon" aria-label="Details" aria-pressed={aside} title={aside ? "Hide details (Alt+P)" : "Show details (Alt+P)"} onClick={showAside}><Info size={17} /></button>
           </>
         )}
@@ -683,6 +724,13 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
             <div className="deeper">
               <span>You’re looking inside {title(packed)}.</span>
               <button onClick={act.unzip}>Unpack all</button>
+            </div>
+          )}
+          {bin && total > 0 && (
+            <div className="deeper">
+              <span>What you deleted stays here until you empty the Recycle Bin.</span>
+              <button onClick={() => void act.restore(true)}>Restore everything</button>
+              <button onClick={() => void act.erase(true)}>Empty the Recycle Bin…</button>
             </div>
           )}
           {spec.filter && (
@@ -708,10 +756,11 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
               {differ("only").length + differ("newer").length > 0 && <button onClick={() => (setSel((s) => ({ ...s, ids: new Set([...differ("only"), ...differ("newer")]) })), scroller.current?.focus())}>Select what {title(other!.path)} lacks</button>}
             </div>
           )}
-          <div className="beside">
+          <div className={columns ? "beside columns" : "beside"} ref={strip}>
+          {columns && crumbs(path).slice(0, -1).map((c, i) => <Column key={c.path} path={c.path} spec={spec} child={crumbs(path)[i + 1].name} open={stepTo} />)}
           <div className="listing">
-          <div className={search ? "cols found head" : "cols head"}>
-            {headers.map(([key, name]) => search && key === "type" ? <span key={key} className="type">Location</span> : (
+          <div className={search || bin ? "cols found head" : "cols head"}>
+            {headers.map(([key, name]) => (search || bin) && key === "type" ? <span key={key} className="type">{bin ? "Was in" : "Location"}</span> : (
               <button key={key} className={key} onClick={() => changeView({ sort: key, desc: spec.sort === key ? !spec.desc : key === "modified" || key === "size" })}>
                 {name}
                 {spec.sort === key && (spec.desc ? <ArrowDown size={13} /> : <ArrowUp size={13} />)}
@@ -733,16 +782,19 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
             }}
           >
             <div className="rows" style={{ height: virtual.getTotalSize() }}>
-              {shown.flatMap((v) => Array.from({ length: Math.min(across, total - v.index * across) }, (_, k) => ({ at: v.index * across + k, k, y: v.start }))).map(({ at, k, y }) => {
+              {shown.filter((l) => l.name !== undefined).map((l) => (
+                <h2 key={`g${l.line}`} className="slot group" style={{ transform: `translateY(${l.y}px)` }}>{groupName(l.name!)}</h2>
+              ))}
+              {shown.flatMap((l) => Array.from({ length: (l.to ?? 0) - (l.from ?? 0) }, (_, k) => ({ at: l.from! + k, k, y: l.y }))).map(({ at, k, y }) => {
                 const row = cache.current.rows.get(at);
                 return (
                   <div key={at} className={tiles ? "slot tile" : "slot"} style={{ transform: `translate(${tiles ? 8 + k * TILE.width : 0}px, ${y}px)` }}>
                     {row && (
                       <div
-                        className={`cols row${search ? " found" : ""}${sel.ids.has(row.id) ? " sel" : ""}${sel.focusId === row.id ? " focus" : ""}${row.hidden ? " dim" : ""}${drop?.id === row.id ? " target" : ""}`}
+                        className={`cols row${search || bin ? " found" : ""}${sel.ids.has(row.id) ? " sel" : ""}${sel.focusId === row.id ? " focus" : ""}${row.hidden ? " dim" : ""}${drop?.id === row.id ? " target" : ""}`}
                         role="option"
                         aria-selected={sel.ids.has(row.id)}
-                        title={row.folder ? fullPath(row) + (row.note ? `\n${row.note}` : "") : row.name}
+                        title={bin ? join(row.note ?? "", row.name) : row.folder ? fullPath(row) + (row.note ? `\n${row.note}` : "") : row.name}
                         data-id={row.id}
                         data-name={row.name}
                         data-folder={row.dir ? row.id : undefined}
@@ -750,14 +802,14 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
                         onDoubleClick={() => renaming !== row.id && openRow(row)}
                       >
                         <span className="name">
-                          <Thumb plain={!!away} tab={tab} row={row} px={tiles ? 88 : 20} />
+                          <Thumb plain={!!away && !bin} tab={tab} row={row} px={tiles ? 88 : 20} />
                           {renaming === row.id ? <RenameBox row={row} done={(n) => finishRename(row, n)} /> : <span>{row.name}</span>}
                           {row.tag && <i className={`dot t-${row.tag}`} title={`Tagged ${row.tag}`} />}
                           {marks.has(row.id) && marks.get(row.id) !== "same" && <em className={`mark m-${marks.get(row.id)}`}>{{ only: "only here", newer: "newer", older: "older", differs: "different", same: "" }[marks.get(row.id)!]}</em>}
-                          {row.note && !tiles && renaming !== row.id && <small>{row.note}</small>}
+                          {row.note && !tiles && !bin && renaming !== row.id && <small>{row.note}</small>}
                         </span>
                         <span className="modified">{when(row.modified)}</span>
-                        <span className="type">{row.folder ?? (row.dir ? "Folder" : ext(row.name).toUpperCase() || "File")}</span>
+                        <span className="type">{bin ? row.note : row.folder ?? (row.dir ? "Folder" : ext(row.name).toUpperCase() || "File")}</span>
                         <span className="size">{row.dir ? "" : size(row.size)}</span>
                       </div>
                     )}
@@ -784,18 +836,19 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
                 ) : onScreen.total ? (
                   <p>Everything in this folder is hidden.</p>
                 ) : (
-                  <p>This folder is empty.</p>
+                  <p>{bin ? "The Recycle Bin is empty." : "This folder is empty."}</p>
                 )}
               </div>
             )}
           </div>
           </div>
+          {ahead && <Column path={ahead} spec={spec} open={stepTo} />}
           {aside && <Details tab={tab} row={peeked} ids={[...sel.ids]} packed={!!away} />}
           </div>
           <footer>
             <span>{search ? `${onScreen.loading ? "Searching… " : ""}${count(total)}${onScreen.limited ? "+" : ""} found` : onScreen.loading ? `Reading… ${count(onScreen.count)}` : items(total)}</span>
             {sel.ids.size > 0 && <span>{count(sel.ids.size)} selected</span>}
-            {drop && <span className="hint">{draggingFrom !== null ? `Move to ${drop.name} (hold Ctrl to copy)` : `Copy to ${drop.name} (hold Shift to move)`}</span>}
+            {drop && <span className="hint">{dragging.from !== null ? `Move to ${drop.name} (hold Ctrl to copy)` : `Copy to ${drop.name} (hold Shift to move)`}</span>}
           </footer>
         </>
       )}
@@ -816,7 +869,8 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       )}
       {past !== undefined && <Versions tab={tab} row={past} close={() => setPast(undefined)} say={say} openSettings={openSettings} done={(name) => (pending.current = { name })} />}
       {forms && <Popup at={forms} close={() => setForms(null)} list={forms.list.map(([to, name]) => [`Make a ${name}`, "", () => convert(forms.ids, to)])} />}
-      {menu && <Menu at={menu} packed={!!packed} far={!!far} fixed={fixed} otherAway={!!other && isPlace(other.path)} starred={favourites.includes(menu.row ? fullPath(menu.row) : path)} searching={!!search} other={other?.path ? title(other.path) : ""} close={() => setMenu(null)} act={act} many={sel.ids.size > 1} openTab={() => menu.row && openTab(fullPath(menu.row))} />}
+      {choice && <Popup at={choice} close={() => setChoice(null)} list={choice.list} />}
+      {menu && <Menu at={menu} bin={bin} packed={!!packed} far={!!far} fixed={fixed} otherAway={!!other && isPlace(other.path)} starred={favourites.includes(menu.row ? fullPath(menu.row) : path)} searching={!!search} other={other?.path ? title(other.path) : ""} close={() => setMenu(null)} act={act} many={sel.ids.size > 1} openTab={() => menu.row && openTab(fullPath(menu.row))} />}
     </section>
   );
 }
@@ -859,7 +913,7 @@ function AddressBar({ path, editing, setEditing, go, submit }: { path: string; e
         crumbs(base).map((c) => (
           <span key={c.path}>
             <ChevronRight size={14} />
-            <button onClick={() => go(c.path)}>{c.name}</button>
+            <button data-drop={c.path} onClick={() => go(c.path)}>{c.name}</button>
           </span>
         ))}
       {search && (
@@ -902,11 +956,15 @@ function RenameBox({ row, done }: { row: Row; done: (name: string | null) => voi
   );
 }
 
-type Actions = Record<"open" | "copy" | "cut" | "paste" | "recycle" | "rename" | "newFolder" | "refresh" | "windowsMenu" | "location" | "copyOver" | "moveOver" | "preview" | "versions" | "deleted" | "favourite" | "space" | "duplicates" | "zip" | "unzip" | "duplicate" | "convert", () => unknown> & { tag: (colour: string | null) => unknown };
+type Actions = Record<"open" | "copy" | "cut" | "paste" | "recycle" | "rename" | "newFolder" | "refresh" | "windowsMenu" | "location" | "copyOver" | "moveOver" | "preview" | "versions" | "deleted" | "favourite" | "space" | "duplicates" | "zip" | "unzip" | "duplicate" | "convert" | "archive" | "restore" | "erase", () => unknown> & { group: (x: number, y: number) => unknown; tag: (colour: string | null) => unknown };
 
-function Menu({ at, packed, far, fixed, otherAway, starred, searching, other, close, act, many, openTab }: { packed: boolean; far: boolean; fixed: boolean; otherAway: boolean; starred: boolean; searching: boolean; other: string; at: { x: number; y: number; row: Row | null }; close: () => void; act: Actions; many: boolean; openTab: () => void }) {
+function Menu({ at, bin, packed, far, fixed, otherAway, starred, searching, other, close, act, many, openTab }: { bin: boolean; packed: boolean; far: boolean; fixed: boolean; otherAway: boolean; starred: boolean; searching: boolean; other: string; at: { x: number; y: number; row: Row | null }; close: () => void; act: Actions; many: boolean; openTab: () => void }) {
   const list = useMemo<Item[]>(() => {
     const star: [string, string, () => unknown] = [starred ? "Remove from favourites" : "Add to favourites", "", act.favourite];
+    if (bin)
+      return at.row
+        ? [["Restore", "", act.restore], ...(many ? [] : [["Preview", "Space", act.preview] as [string, string, () => unknown]]), null, ["Delete for good…", "Delete", act.erase]]
+        : [["Group…", "", () => act.group(at.x, at.y)], ["Refresh", "F5", act.refresh]];
     if (!at.row && searching) return [["Refresh", "F5", act.refresh]];
     if ((packed || far) && at.row)
       return [
@@ -930,6 +988,7 @@ function Menu({ at, packed, far, fixed, otherAway, starred, searching, other, cl
         null,
         ["New folder", "Ctrl+Shift+N", act.newFolder],
         ["Refresh", "F5", act.refresh],
+        ["Group…", "", () => act.group(at.x, at.y)],
         null,
         star,
         ["Deleted files…", "", act.deleted],
@@ -949,7 +1008,7 @@ function Menu({ at, packed, far, fixed, otherAway, starred, searching, other, cl
       ["Move to Recycle Bin", "Delete", act.recycle],
       null,
       ...(at.row.dir && !many ? [star] : []),
-      ...(!many && isArchive(at.row.name) && !at.row.dir ? [["Unpack here", "", act.unzip] as [string, string, () => unknown]] : [["Make a zip file", "", act.zip] as [string, string, () => unknown]]),
+      ...(!many && isArchive(at.row.name) && !at.row.dir ? [["Unpack here", "", act.unzip] as [string, string, () => unknown]] : [["Make a zip file", "", act.zip], ["Make another archive…", "", act.archive]] as [string, string, () => unknown][]),
       ...(!at.row.dir && formsFor(at.row.name).length ? [["Convert…", "", act.convert] as [string, string, () => unknown]] : []),
       ...(at.row.dir || many ? [] : [["Previous versions…", "", act.versions] as [string, string, () => unknown]]),
       null,
@@ -957,5 +1016,5 @@ function Menu({ at, packed, far, fixed, otherAway, starred, searching, other, cl
     ];
     // made once, when the menu opens
   }, []);
-  return <Popup at={at} list={list} close={close} dots={at.row && !packed && !far ? act.tag : undefined} />;
+  return <Popup at={at} list={list} close={close} dots={at.row && !packed && !far && !bin ? act.tag : undefined} />;
 }

@@ -21,7 +21,7 @@ use vynk_core::library::{Info, Library, Settings, Version};
 use vynk_core::ops::{self, OpError, Transfer, Ui};
 use vynk_core::places::{Drive, Place};
 use vynk_core::search::Scope;
-use vynk_core::session::{Finder, Resync, Rows, Session, Status};
+use vynk_core::session::{Finder, Groups, Resync, Rows, Session, Status};
 use vynk_core::undo::{History, Kind, Report};
 use vynk_core::view::ViewSpec;
 use vynk_core::renames::{self, Plan, Rule};
@@ -29,7 +29,7 @@ use vynk_core::details::Details;
 use vynk_core::disk::Block;
 use vynk_core::away::{self, Act};
 use vynk_core::remote::{self, Wish};
-use vynk_core::{iso, phone, convert as convert_file, details, packed, takeover, tags, clipboard, paths, places, preview, shell};
+use vynk_core::{bin, iso, phone, convert as convert_file, details, packed, takeover, tags, clipboard, paths, places, preview, shell};
 
 #[derive(Default)]
 struct Tabs(Mutex<HashMap<u32, Arc<Session>>>);
@@ -81,6 +81,12 @@ fn refresh_all(app: &AppHandle) {
     all.iter().for_each(|s| s.refresh());
 }
 
+/// The Recycle Bin, where it is open.
+fn refresh_bin(app: &AppHandle) {
+    let all: Vec<Arc<Session>> = app.state::<Tabs>().0.lock().values().filter(|s| in_bin(s)).cloned().collect();
+    all.iter().for_each(|s| s.refresh());
+}
+
 /// How many file operations are running. Closing the window would stop them halfway.
 static BUSY: AtomicUsize = AtomicUsize::new(0);
 struct Busy;
@@ -125,6 +131,17 @@ fn chosen(s: &Session, ids: &[u32]) -> Res<Vec<PathBuf>> {
 
 /// Items only to look at or copy; they may be in an archive.
 fn to_read(s: &Session, ids: &[u32]) -> Res<Vec<PathBuf>> {
+    if in_bin(s) {
+        return Err("This is in the Recycle Bin. Restore it first.".into());
+    }
+    listed(s, ids)
+}
+
+fn in_bin(s: &Session) -> bool {
+    s.folder().is_some_and(|f| bin::is(&f))
+}
+
+fn listed(s: &Session, ids: &[u32]) -> Res<Vec<PathBuf>> {
     s.paths(ids).ok_or_else(|| "The folder has changed since you selected these items. Select them again.".into())
 }
 
@@ -277,6 +294,12 @@ async fn set_view(tabs: State<'_, Tabs>, tab: u32, spec: ViewSpec) -> Res<()> {
 #[tauri::command]
 async fn rows(tabs: State<'_, Tabs>, tab: u32, start: usize, end: usize) -> Res<Rows> {
     Ok(tabs.get(tab)?.rows(start, end))
+}
+
+#[tauri::command]
+async fn groups(tabs: State<'_, Tabs>, tab: u32) -> Res<Groups> {
+    let s = tabs.get(tab)?;
+    blocking(move || s.groups()).await
 }
 
 #[tauri::command]
@@ -632,7 +655,43 @@ async fn recycle(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, t
         let _busy = Busy::new();
         let r = finish(&app.state::<History>(), Kind::Recycle, ops::recycle(&items, ui));
         s.refresh();
+        refresh_bin(&app);
         r
+    })
+    .await?
+}
+
+/// Items in the open Recycle Bin, or without any chosen, everything in it.
+fn thrown(s: &Session, ids: &[u32]) -> Res<Vec<PathBuf>> {
+    match (in_bin(s), ids.is_empty()) {
+        (false, _) => Err("The Recycle Bin isn't open here.".into()),
+        (_, true) => Ok(bin::list().iter().map(|e| e.path(std::path::Path::new(""))).collect()),
+        _ => listed(s, ids),
+    }
+}
+
+#[tauri::command]
+async fn restore(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>) -> Res<Outcome> {
+    let (s, ui) = (tabs.get(tab)?, Ui::Window(hwnd(&window)?));
+    blocking(move || {
+        let _busy = Busy::new();
+        let r = finish(&app.state::<History>(), Kind::Made, bin::put_back(&thrown(&s, &ids)?, ui));
+        refresh_all(&app);
+        r
+    })
+    .await?
+}
+
+/// Deletes for good. The interface has asked.
+#[tauri::command]
+async fn erase(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, id: u32) -> Res<bool> {
+    let s = tabs.get(tab)?;
+    let handle = app.clone();
+    job(app, id, move |step| {
+        let _busy = Busy::new();
+        let r = or_cancelled(bin::erase_all(&thrown(&s, &ids)?, &mut |a, b| step(a, b)));
+        refresh_bin(&handle);
+        r.map(|r| r.is_some())
     })
     .await?
 }
@@ -657,7 +716,7 @@ async fn paste(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab
         let r = elsewhere(app, Ui::Window(owner), Act::Add(items, dest), job).await?;
         return Ok(Outcome { kept: kind == Transfer::Move && r.done, ..r });
     }
-    blocking(move || {
+    self::job(app.clone(), job, move |step| {
         let _busy = Busy::new();
         let Some((kind, items)) = clipboard::files(owner).map_err(|e| e.to_string())? else {
             // a copied picture or text becomes a file
@@ -669,7 +728,7 @@ async fn paste(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab
             s.refresh();
             return Ok(Outcome { done: true, undoable: 1, lost: 0, kept: false });
         };
-        let r = finish(&app.state::<History>(), kind_of(kind), ops::transfer(kind, &items, &dest, Ui::Window(owner)));
+        let r = finish(&app.state::<History>(), kind_of(kind), ops::transfer_fast(kind, &items, &dest, Ui::Window(owner), &mut |a, b| step(a, b)));
         if kind == Transfer::Move && r.as_ref().is_ok_and(|o| o.done) {
             let _ = clipboard::clear(owner);
         }
@@ -814,25 +873,39 @@ async fn folder_size(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u
     .await?
 }
 
-/// Files dropped on the window. `folder` is the folder row under the pointer, if any. From another program a drop copies
+/// Files dropped on the window. `folder` is the folder row under the pointer, if any; `to` a folder elsewhere in the window. From another program a drop copies
 /// (Shift moves); from this window it moves (Ctrl copies).
 #[tauri::command]
-async fn drop_files(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, files: Vec<PathBuf>, folder: Option<u32>, internal: bool, job: u32) -> Res<Outcome> {
+async fn drop_files(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, files: Vec<PathBuf>, folder: Option<u32>, to: Option<String>, internal: bool, job: u32) -> Res<Outcome> {
     let (ctrl, shift) = shell::modifiers();
     let kind = if shift || (internal && !ctrl) { Transfer::Move } else { Transfer::Copy };
-    let (s, ui) = (tabs.get(tab)?, Ui::Window(hwnd(&window)?));
-    let dest = match folder {
-        Some(id) => to_read(&s, &[id])?.remove(0),
-        None => folder_of(&s)?,
+    let ui = Ui::Window(hwnd(&window)?);
+    let dest = match (to, folder) {
+        (Some(to), _) => paths::parse(&to).ok_or("Nothing can be put here.")?,
+        (_, Some(id)) => to_read(&*tabs.get(tab)?, &[id])?.remove(0),
+        _ => folder_of(&*tabs.get(tab)?)?,
     };
+    if bin::is(&dest) {
+        return blocking(move || {
+            let _busy = Busy::new();
+            let r = finish(&app.state::<History>(), Kind::Recycle, ops::recycle(&files, ui));
+            refresh_all(&app);
+            r
+        })
+        .await?;
+    }
     if away::is_place(&dest) {
         let r = elsewhere(app, ui, Act::Add(files, dest), job).await?;
         return Ok(Outcome { kept: kind == Transfer::Move && r.done, ..r });
     }
-    blocking(move || {
+    let handle = app.clone();
+    self::job(app, job, move |step| {
         let _busy = Busy::new();
-        let r = finish(&app.state::<History>(), kind_of(kind), ops::transfer(kind, &files, &dest, ui));
-        s.refresh();
+        if !dest.is_dir() {
+            return Err("This folder isn't there any more.".into());
+        }
+        let r = finish(&handle.state::<History>(), kind_of(kind), ops::transfer_fast(kind, &files, &dest, ui, &mut |a, b| step(a, b)));
+        refresh_all(&handle);
         r
     })
     .await?
@@ -876,7 +949,9 @@ async fn job<T: Send + 'static>(app: AppHandle, id: u32, f: impl FnOnce(&(dyn Fn
         let last = Mutex::new(Instant::now());
         f(&|done, total| {
             // a few times a second is enough
-            if let Some(mut l) = last.try_lock()
+            if done == u64::MAX {
+                let _ = handle.emit("step", Step { job: id, done, total });
+            } else if let Some(mut l) = last.try_lock()
                 && l.elapsed() > Duration::from_millis(120)
             {
                 *l = Instant::now();
@@ -895,9 +970,9 @@ fn cancel(jobs: State<'_, Jobs>, id: u32) {
     jobs.0.lock().entry(id).or_default().store(true, Ordering::Relaxed);
 }
 
-/// Packs items into a new zip file, or with `unpack` a zip file into a new folder. Returns the new name; nothing when cancelled.
+/// Packs items into a new archive, or with `unpack` a zip file into a new folder. Returns the new name; nothing when cancelled.
 #[tauri::command]
-async fn zip(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, unpack: bool, id: u32) -> Res<Option<String>> {
+async fn zip(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, unpack: bool, kind: String, id: u32) -> Res<Option<String>> {
     let s = tabs.get(tab)?;
     // without items, the archive that is open
     let mut items = match s.status().packed.filter(|_| unpack && ids.is_empty()) {
@@ -911,7 +986,7 @@ async fn zip(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, unp
     job(app, id, move |step| {
         let _busy = Busy::new();
         let mut step = |a, b| step(a, b);
-        let r = if unpack { packed::unpack(&items.remove(0), &mut step) } else { archive::pack(&items, &mut step) };
+        let r = if unpack { packed::unpack(&items.remove(0), &mut step) } else { archive::pack(&items, &kind, &mut step) };
         let r = match r {
             Ok(made) => {
                 let name = made.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -1081,10 +1156,11 @@ async fn send_to(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, t
         let r = elsewhere(app, ui, Act::Add(items, dest), job).await?;
         return Ok(Outcome { kept: kind == Transfer::Move && r.done, ..r });
     }
-    blocking(move || {
+    let handle = app.clone();
+    self::job(app, job, move |step| {
         let _busy = Busy::new();
         let items = away::real(items, &mut |_, _| true).map_err(|e| e.to_string())?;
-        let r = finish(&app.state::<History>(), kind_of(kind), ops::transfer(kind, &items, &dest, ui));
+        let r = finish(&handle.state::<History>(), kind_of(kind), ops::transfer_fast(kind, &items, &dest, ui, &mut |a, b| step(a, b)));
         s.refresh();
         other.refresh();
         r
@@ -1118,7 +1194,7 @@ struct Text {
 /// The start of a file as text, or nothing when it is not text.
 #[tauri::command]
 async fn preview_text(tabs: State<'_, Tabs>, tab: u32, id: u32) -> Res<Option<Text>> {
-    let mut path = to_read(&*tabs.get(tab)?, &[id])?.remove(0);
+    let mut path = listed(&*tabs.get(tab)?, &[id])?.remove(0);
     let read = blocking(move || {
         if away::within(&path) {
             path = away::look(&path, &mut |_, _| true).map_err(|e| e.to_string())?;
@@ -1308,7 +1384,7 @@ fn main() {
             });
         })
         .invoke_handler(tauri::generate_handler![
-            open_folder, search, stop, resolve, close_tab, refresh, set_view, rows, range, resync, locate, find_prefix, home, open_file, new_folder, rename, recycle, copy, paste,
+            open_folder, search, stop, resolve, close_tab, refresh, set_view, rows, groups, restore, erase, range, resync, locate, find_prefix, home, open_file, new_folder, rename, recycle, copy, paste,
             drop_files, windows_menu, drag_out, send_to, undo, preview_text, explain, library, set_library,
             forget_versions, versions, bring_back, cancel, zip, convert, takes_over, started_with, duplicate, set_tag, compare, read_details, folder_size, view_map, fetch, unlock, read_space, view_space, view_types, recent, open_recent, quick, plan_names, rename_all, find_twins, recycle_twins, drop_found, quit,
             phones, eject, can_connect, get_helper, probe, connect, disconnect, save_back, new_window, handed
