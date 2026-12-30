@@ -43,9 +43,9 @@ export default function Settings({ close, say }: { close: () => void; say: Say }
           <p>Headings move when they appear. This also stays off when animation effects are off in Windows.</p>
         </label>
         <label className="switch">
-          <b>Recent files on Home</b>
+          <b>Recent files in search</b>
           <input type="checkbox" checked={recent} onChange={(e) => (setRecent(e.target.checked), setShowsRecent(e.target.checked))} />
-          <p>Shows the files you opened last in any app, and what is new in your folders.</p>
+          <p>When you click the search box on Home, shows the files you opened last and what is new in your folders.</p>
         </label>
         <p>The two features below look after Desktop, Documents, Downloads, Pictures, Music and Videos. What they store stays on this PC.</p>
         <label className="switch">

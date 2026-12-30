@@ -562,7 +562,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       </div>
 
       {!path ? (
-        <Home home={home} visible={visible} favourites={favourites} say={say} search={searchBox} go={(p) => go(tab, p)} notice={<SmartNotice visible={visible} say={say} />} />
+        <Home home={home} text={text} favourites={favourites} say={say} search={searchBox} go={(p) => go(tab, p)} notice={<SmartNotice visible={visible} say={say} />} />
       ) : (
         <>
           {spec.filter && (

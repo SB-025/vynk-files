@@ -1,5 +1,5 @@
 import { Folder, FolderOpen } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import type { Say } from "./App";
 import { api, type HomeInfo, type Recent } from "./api";
 import { parent, size, title, when } from "./format";
@@ -7,58 +7,62 @@ import { FileIcon, PlaceIcon } from "./icons";
 import { Heading } from "./Letters";
 
 export const showsRecent = () => localStorage.getItem("recent") !== "off";
-/** Told to Home when the setting changes behind the Settings window. */
-export const setShowsRecent = (on: boolean) => {
-  localStorage.setItem("recent", on ? "on" : "off");
-  window.dispatchEvent(new Event("recent"));
-};
+export const setShowsRecent = (on: boolean) => localStorage.setItem("recent", on ? "on" : "off");
 
-function RecentFiles({ visible, go, say }: { visible: boolean; go: (path: string) => void; say: Say }) {
+/** The search box, with the files used last below it while it is in use. Typing narrows them down. */
+function Finder({ search, text, go, say }: { search: React.ReactNode; text: string; go: (path: string) => void; say: Say }) {
   const [files, setFiles] = useState<Recent[]>([]);
-  useEffect(() => {
-    if (!visible) return;
-    let gone = false;
-    const load = () => (showsRecent() ? api.recent().then((f) => gone || setFiles(f), () => {}) : setFiles([])); // Home is of use without them
-    void load();
-    // something may have been opened or downloaded in the meantime
-    window.addEventListener("focus", load);
-    window.addEventListener("recent", load);
-    return () => {
-      gone = true;
-      window.removeEventListener("focus", load);
-      window.removeEventListener("recent", load);
-    };
-  }, [visible]);
-  if (!files.length) return null;
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const show = () => {
+    if (open || !showsRecent()) return;
+    setOpen(true);
+    void api.recent().then(setFiles, () => {}); // searching works without them
+  };
+  const word = text.trim().toLowerCase();
+  const shown = open ? files.filter((f) => title(f.path).toLowerCase().includes(word)) : [];
+  const keys = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      setOpen(false);
+      box.current?.querySelector("input")?.focus();
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const all = [...box.current!.querySelectorAll<HTMLElement>("input, .recent > button:first-child")];
+    const at = all.findIndex((x) => x === document.activeElement || x.parentElement!.contains(document.activeElement));
+    all[at + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+    e.preventDefault();
+  };
   return (
-    <>
-      <Heading text="Recent files" />
-      <div className="recents">
-        {files.map((f) => (
-          <div key={f.id} className="recent">
-            <button title={`Open ${f.path}`} onClick={() => void api.openRecent(f.id).catch(say)}>
-              <FileIcon name={title(f.path)} dir={false} size={22} />
-              <span>
-                {title(f.path)}
-                <small>{title(parent(f.path))} · {when(f.at)}</small>
-              </span>
-            </button>
-            <button className="icon" aria-label={`Show ${title(f.path)} in its folder`} title="Show in its folder" onClick={() => go(parent(f.path))}><FolderOpen size={16} /></button>
-          </div>
-        ))}
-      </div>
-    </>
+    <div className="finder" ref={box} onFocus={(e) => e.target instanceof HTMLInputElement && show()} onMouseDown={show} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)} onKeyDown={keys}>
+      {search}
+      {shown.length > 0 && (
+        <div className="recents">
+          <Heading text="Recent files" />
+          {shown.map((f) => (
+            <div key={f.id} className="recent">
+              <button title={`Open ${f.path}`} onClick={() => (setOpen(false), void api.openRecent(f.id).catch(say))}>
+                <FileIcon name={title(f.path)} dir={false} size={22} />
+                <span>
+                  {title(f.path)}
+                  <small>{title(parent(f.path))} · {when(f.at)}</small>
+                </span>
+              </button>
+              <button className="icon" aria-label={`Show ${title(f.path)} in its folder`} title="Show in its folder" onClick={() => go(parent(f.path))}><FolderOpen size={16} /></button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
-type Props = { home: HomeInfo; visible: boolean; search: React.ReactNode; notice: React.ReactNode; favourites: string[]; go: (path: string) => void; say: Say };
+type Props = { home: HomeInfo; text: string; search: React.ReactNode; notice: React.ReactNode; favourites: string[]; go: (path: string) => void; say: Say };
 
-export default function Home({ home, visible, search, notice, favourites, go, say }: Props) {
+export default function Home({ home, text, search, notice, favourites, go, say }: Props) {
   return (
     <div className="home">
-      {search}
+      <Finder search={search} text={text} go={go} say={say} />
       {notice}
-      <RecentFiles visible={visible} go={go} say={say} />
       <Heading text="Favourites" />
       {favourites.length ? (
         <div className="cards">
