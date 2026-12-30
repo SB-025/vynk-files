@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import type { Say } from "./App";
 import { api, type Library } from "./api";
 import { count, size } from "./format";
-import { applyTheme, savedTheme, type Theme } from "./theme";
+import { Heading } from "./Letters";
+import { applyMotion, applyTheme, savedMotion, savedTheme, type Theme } from "./theme";
 
 const doing = { "": "", looking: "Looking through your folders…", reading: "Reading files", learning: "Learning what files are about" };
 
 export default function Settings({ close, say }: { close: () => void; say: Say }) {
   const [lib, setLib] = useState<Library | null>(null);
   const [theme, setTheme] = useState(savedTheme);
+  const [motion, setMotion] = useState(savedMotion);
   const [asking, setAsking] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -24,15 +26,20 @@ export default function Settings({ close, say }: { close: () => void; say: Say }
   return (
     <div className="veil peek" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="dialog" role="dialog" aria-label="Settings" tabIndex={-1} ref={box} onKeyDown={(e) => e.key === "Escape" && close()}>
-        <h1>Settings</h1>
+        <Heading text="Settings" />
         <div className="switch">
           <b>Appearance</b>
           <select aria-label="Appearance" value={theme} onChange={(e) => (setTheme(e.target.value as Theme), applyTheme(e.target.value as Theme))}>
+            <option value="dark">Black and orange</option>
+            <option value="light">Light and orange</option>
             <option value="system">Same as Windows</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
           </select>
         </div>
+        <label className="switch">
+          <b>Animated text</b>
+          <input type="checkbox" checked={motion} onChange={(e) => (setMotion(e.target.checked), applyMotion(e.target.checked))} />
+          <p>Headings move when they appear. This also stays off when animation effects are off in Windows.</p>
+        </label>
         <p>The two features below look after Desktop, Documents, Downloads, Pictures, Music and Videos. What they store stays on this PC.</p>
         <label className="switch">
           <b>Smart search</b>

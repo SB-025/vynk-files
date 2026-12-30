@@ -6,6 +6,7 @@ import Browser from "./Browser";
 import { parseSearch, searchPath, title } from "./format";
 import { PlaceIcon } from "./icons";
 import Settings from "./Settings";
+import { Heading } from "./Letters";
 import { Duplicates, Space } from "./Tools";
 import { nextJob, useStep } from "./job";
 
@@ -292,7 +293,7 @@ export default function App() {
       {closing && (
         <div className="veil peek">
           <div className="dialog" role="alertdialog" aria-label="Still working">
-            <h1>Still working on your files</h1>
+            <Heading text="Still working on your files" />
             <p>If VynK Files closes now, a copy or move stops halfway and files may be incomplete.</p>
             <div className="end">
               <button className="plain bad" onClick={() => void api.quit()}>Close anyway</button>

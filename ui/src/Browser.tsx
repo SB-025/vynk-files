@@ -7,6 +7,7 @@ import type { Say, Tool, Work } from "./App";
 import { api, type HomeInfo, type Outcome, type Row, type SortKey, type Status, type ViewSpec } from "./api";
 import { count, crumbs, ext, items, join, parent, parseSearch, searchPath, size, title, when } from "./format";
 import { PlaceIcon } from "./icons";
+import { Heading, Hero } from "./Letters";
 import Preview, { Thumb } from "./Preview";
 import SmartNotice from "./SmartNotice";
 import Versions from "./Versions";
@@ -496,6 +497,38 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     if (search) go(tab, search.base);
     else if (path) changeView({ filter: "" });
   };
+  // in the middle of Home, and in the toolbar everywhere else
+  const searchBox = (
+    <label className="filter">
+      <Search size={15} />
+      <input
+        ref={filterBox}
+        value={text}
+        placeholder={(search ? search.base : path) ? "Search this folder" : path ? "Search this PC" : "Search this PC: a name, or what it’s about"}
+        aria-label="Search"
+        spellCheck={false}
+        onChange={(e) => {
+          setText(e.target.value);
+          if (path && !search) changeView({ filter: e.target.value });
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            e.stopPropagation();
+            return searchDeep();
+          }
+          if (e.key === "Escape") clearSearch();
+          if (path && (e.key === "Escape" || e.key === "ArrowDown")) {
+            e.preventDefault();
+            e.stopPropagation();
+            scroller.current?.focus();
+            if (e.key !== "Escape") void attempt(() => moveTo(0, false));
+          }
+        }}
+      />
+      {text && <button aria-label="Clear search" onClick={clearSearch}><X size={14} /></button>}
+    </label>
+  );
   const headers: [SortKey, string][] = [["name", "Name"], ["modified", "Modified"], ["type", "Type"], ["size", "Size"]];
 
   return (
@@ -506,35 +539,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
         <button className="icon" aria-label="Up" title="Up (Alt+Up)" disabled={!path} onClick={() => go(tab, parent(path))}><ArrowUp size={17} /></button>
         <button className="icon" aria-label="Refresh" title="Refresh (F5)" disabled={!path} onClick={act.refresh}><RotateCw size={15} /></button>
         <AddressBar path={path} editing={editingPath} setEditing={setEditingPath} go={(p) => go(tab, p)} submit={submitAddress} />
-            <label className="filter">
-              <Search size={15} />
-              <input
-                ref={filterBox}
-                value={text}
-                placeholder={(search ? search.base : path) ? "Search this folder" : "Search this PC"}
-                aria-label="Search"
-                spellCheck={false}
-                onChange={(e) => {
-                  setText(e.target.value);
-                  if (path && !search) changeView({ filter: e.target.value });
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    return searchDeep();
-                  }
-                  if (e.key === "Escape") clearSearch();
-                  if (path && (e.key === "Escape" || e.key === "ArrowDown")) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    scroller.current?.focus();
-                    if (e.key !== "Escape") void attempt(() => moveTo(0, false));
-                  }
-                }}
-              />
-              {text && <button aria-label="Clear search" onClick={clearSearch}><X size={14} /></button>}
-            </label>
+        {path && searchBox}
         {path && (
           <>
             <button className="icon" aria-label="New folder" disabled={!!search} title="New folder (Ctrl+Shift+N)" onClick={act.newFolder}><FolderPlus size={17} /></button>
@@ -558,7 +563,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       </div>
 
       {!path ? (
-        <Home home={home} go={(p) => go(tab, p)} notice={<SmartNotice visible={visible} say={say} />} />
+        <Home home={home} visible={visible} search={searchBox} go={(p) => go(tab, p)} notice={<SmartNotice visible={visible} say={say} />} />
       ) : (
         <>
           {spec.filter && (
@@ -711,10 +716,12 @@ function AddressBar({ path, editing, setEditing, go, submit }: { path: string; e
   );
 }
 
-const Home = ({ home, go, notice }: { home: HomeInfo; go: (path: string) => void; notice: React.ReactNode }) => (
+const Home = ({ home, visible, search, go, notice }: { home: HomeInfo; visible: boolean; search: React.ReactNode; go: (path: string) => void; notice: React.ReactNode }) => (
   <div className="home">
+    <Hero visible={visible} />
+    {search}
     {notice}
-    <h1>Folders</h1>
+    <Heading text="Folders" />
     <div className="cards">
       {home.places.map((p) => (
         <button key={p.path} onClick={() => go(p.path)}>
@@ -723,7 +730,7 @@ const Home = ({ home, go, notice }: { home: HomeInfo; go: (path: string) => void
         </button>
       ))}
     </div>
-    <h1>Drives</h1>
+    <Heading text="Drives" />
     <div className="cards">
       {home.drives.map((d) => (
         <button key={d.path} onClick={() => go(d.path)}>

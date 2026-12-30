@@ -39,7 +39,8 @@ To try things without touching your own files, set `VYNK_HOME` to a folder that 
 
 Tabs, two panes, previews (Space), picture view, undo (Ctrl+Z), search in names on the whole PC, search in the text and
 meaning of documents, photos and scans, searches like "pdfs from last month", smart folders, previous versions, favourites, zip files,
-what takes up disk space (by folder and by file type), duplicate files, light and dark.
+what takes up disk space (by folder and by file type), duplicate files, a black and orange look with animated headings (light too).
+The headings use the Outfit font (SIL Open Font License 1.1).
 
 ## Next
 

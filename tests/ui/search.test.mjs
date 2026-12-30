@@ -16,7 +16,7 @@ run("search", 9352, (h) => {
   await p.getByText("Save as a smart folder").click();
   ok("smart folder", (await p.locator(".smart").count()) === 4);
   await p.locator(".side.foot").click();
-  await p.locator("input[type=checkbox]").nth(1).click();
+  await p.getByLabel("File history").click();
   await until(async () => (await invoke("library")).versions === 3, 15000);
   await p.getByRole("button", { name: "Close", exact: true }).click();
   await open(`${home}\\Documents`);

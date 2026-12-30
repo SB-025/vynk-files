@@ -10,7 +10,7 @@
   },
   "app": {
     "windows": [
-      { "title": "VynK Files", "width": 1180, "height": 760, "minWidth": 640, "minHeight": 420, "dragDropEnabled": true }
+      { "title": "VynK Files", "width": 1180, "height": 760, "minWidth": 640, "minHeight": 420, "dragDropEnabled": true, "theme": "Dark", "backgroundColor": "#000000" }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: http://vynk.localhost; media-src http://vynk.localhost; frame-src http://vynk.localhost; connect-src ipc: http://ipc.localhost"

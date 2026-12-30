@@ -4,6 +4,7 @@ import type { Say } from "./App";
 import { api, type Drive, type KindRow, type Twins } from "./api";
 import { count, parent, size, title, when } from "./format";
 import { FileIcon } from "./icons";
+import { Heading } from "./Letters";
 import { nextJob, useStep } from "./job";
 
 type Props = { path: string; close: () => void; say: Say; go: (path: string) => void };
@@ -17,7 +18,7 @@ function Sheet({ name, close, children }: { name: string; close: () => void; chi
   return (
     <div className="veil peek" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="dialog wide" role="dialog" aria-label={name} tabIndex={-1} ref={box} onKeyDown={(e) => e.key === "Escape" && close()}>
-        <h1>{name}</h1>
+        <Heading text={name} />
         {children}
         <div className="end">
           <button className="plain" onClick={close}>Close</button>

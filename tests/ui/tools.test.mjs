@@ -14,6 +14,14 @@ run("tools", 9353, (h) => {
   fs.truncateSync(`${h}/Documents/large.txt`, 10 * 2 ** 30);
 }, async ({ p, home, ok, until, row, names, toast, open, menu, act, app }) => {
   const d = `${home}\\Downloads`;
+  const hero = () => p.locator(".hero").innerText();
+  const [back, first] = [await p.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), await hero()];
+  ok("starts black", back === "rgb(0, 0, 0)", back);
+  await p.waitForTimeout(1200);
+  await shot(p, "home");
+  ok("has its own font", await p.evaluate(() => document.fonts.check('600 20px "Outfit Variable"', "Find") && [...document.fonts].some((f) => f.status === "loaded")));
+  ok("the words change", await until(async () => (await hero()) !== first));
+  ok("letters move", await p.evaluate(() => document.querySelector(".hero b").getAnimations({ subtree: true }).length > 0));
   await open(d);
   await menu("Pics", "Add to favourites");
   ok("favourite", (await p.locator(".smart .side").first().innerText()) === "Pics");
@@ -67,7 +75,14 @@ run("tools", 9353, (h) => {
   await p.locator("select").selectOption("light");
   const [lightBack, lightText] = await colours();
   ok("dark and light", darkBack < 150 && darkText > 600 && lightBack > 600 && lightText < 200, [darkBack, darkText, lightBack, lightText].join());
+  await p.waitForTimeout(300);
+  await shot(p, "light");
   await p.locator("select").selectOption("dark");
+  await p.getByLabel("Animated text").uncheck();
+  ok("text can stand still", await p.evaluate(() => getComputedStyle(document.querySelector(".dialog h1 .letters span span")).animationName) === "none");
+  await p.getByLabel("Animated text").check();
+  await p.waitForTimeout(900);
+  await shot(p, "settings");
   await p.getByRole("button", { name: "Close", exact: true }).click();
   await shot(p, "dark");
 
