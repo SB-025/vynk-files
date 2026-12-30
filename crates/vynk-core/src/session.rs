@@ -12,6 +12,7 @@ use rayon::prelude::*;
 use serde::Serialize;
 
 use crate::entry::Entry;
+use crate::index::Index;
 use crate::listing::{ListError, list_dir};
 use crate::paths::verbatim;
 use crate::ask::Ask;
@@ -175,7 +176,7 @@ impl Session {
 
     /// Looks for names and fills the list with what is found. Returns when the search is over or something newer took its place.
     /// `label` is what the interface calls this search. `more`: other ways to find files, run at the same time.
-    pub fn search(&self, label: String, scope: &Scope, query: &Ask, spec: ViewSpec, more: Vec<Finder>) {
+    pub fn search(&self, label: String, scope: &Scope, index: Option<&Index>, query: &Ask, spec: ViewSpec, more: Vec<Finder>) {
         *self.watcher.lock() = None;
         let hidden = spec.show_hidden;
         let (status, load, cancel) = {
@@ -217,7 +218,7 @@ impl Session {
                 let add = &add;
                 s.spawn(move || add(find()));
             }
-            search::run(scope, query, hidden, &|| cancel.load(Ordering::Relaxed), &mut |hits| add(hits))
+            search::run(scope, index, query, hidden, &|| cancel.load(Ordering::Relaxed), &mut |hits| add(hits))
         });
         self.change(load, Some(limited), |all| all.to_vec());
     }
@@ -555,7 +556,7 @@ mod tests {
         fs::write(d.path().join("bleach.txt"), "").unwrap();
         let s = session();
         let spec = ViewSpec { sort: SortKey::Match, ..Default::default() };
-        s.search("label".into(), &Scope::folder(d.path().into()), &Ask::new("bleach").unwrap(), spec, Vec::new());
+        s.search("label".into(), &Scope::folder(d.path().into()), None, &Ask::new("bleach").unwrap(), spec, Vec::new());
         assert_eq!(names(&s), ["bleach", "bleach.txt", "my bleach.txt"], "best match first, folders before files");
         let st = s.status();
         assert!(st.path == "label" && !st.loading && !st.limited && s.folder().is_none());

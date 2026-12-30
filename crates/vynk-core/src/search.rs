@@ -10,6 +10,7 @@ use parking_lot::{Condvar, Mutex};
 
 use crate::ask::Ask;
 use crate::entry::Entry;
+use crate::index::Index;
 use crate::listing::list_dir;
 use crate::places;
 
@@ -56,7 +57,7 @@ struct Queue {
 
 /// Walks `scope`, handing matches over as they are found. `on_hits` runs on the calling thread.
 /// Returns true when it stopped at [`MAX_HITS`].
-pub fn run(scope: &Scope, query: &Ask, hidden: bool, cancelled: &(dyn Fn() -> bool + Sync), on_hits: &mut dyn FnMut(Vec<Entry>)) -> bool {
+pub fn run(scope: &Scope, index: Option<&Index>, query: &Ask, hidden: bool, cancelled: &(dyn Fn() -> bool + Sync), on_hits: &mut dyn FnMut(Vec<Entry>)) -> bool {
     let skip: Vec<String> = scope.skip.iter().map(|p| key(p)).collect();
     let found = Mutex::new(Vec::new());
     let total = AtomicUsize::new(0);
@@ -64,6 +65,22 @@ pub fn run(scope: &Scope, query: &Ask, hidden: bool, cancelled: &(dyn Fn() -> bo
     for stage in &scope.stages {
         // a folder inside another one of the same stage is reached through that one
         let roots: Vec<Arc<PathBuf>> = stage.iter().filter(|a| !stage.iter().any(|b| *a != b && a.starts_with(b))).cloned().map(Arc::new).collect();
+        let (known, roots): (Vec<_>, Vec<_>) = roots.into_iter().partition(|r| index.is_some_and(|x| x.covers(r, &skip)));
+        for (root, x) in known.iter().zip(index.into_iter().cycle()) {
+            // what this stage is itself about is not left out of it
+            let skip: Vec<String> = skip.iter().filter(|s| **s != key(root)).cloned().collect();
+            let hits = x.find(root, query, hidden, &skip, MAX_HITS - total.load(Ordering::Relaxed).min(MAX_HITS), &stop);
+            total.fetch_add(hits.len(), Ordering::Relaxed);
+            if !hits.is_empty() && !cancelled() {
+                on_hits(hits);
+            }
+        }
+        if roots.is_empty() {
+            if stop() {
+                break;
+            }
+            continue;
+        }
         let queue = Mutex::new(Queue { open: roots.len(), folders: roots.into() });
         let (work, done) = (Condvar::new(), Condvar::new());
         let worker = || {
@@ -153,7 +170,7 @@ mod tests {
 
     fn names(scope: &Scope, text: &str, hidden: bool) -> Vec<String> {
         let mut out = Vec::new();
-        run(scope, &Ask::new(text).unwrap(), hidden, &|| false, &mut |h| out.extend(h.into_iter().map(|e| e.name)));
+        run(scope, None, &Ask::new(text).unwrap(), hidden, &|| false, &mut |h| out.extend(h.into_iter().map(|e| e.name)));
         out.sort();
         out
     }

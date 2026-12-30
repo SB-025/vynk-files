@@ -266,3 +266,12 @@ h1:hover .letters > span > span { animation: wave 0.7s calc(var(--i) * 40ms); }
 .recent .icon { margin-right: 6px; opacity: 0; color: var(--accent); }
 .recent:hover .icon, .recent .icon:focus-visible { opacity: 1; }
 .tip { margin: 0; color: var(--soft); }
+.recents .tip { margin: 6px 10px; font-size: 12px; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.fields label { display: grid; gap: 4px; color: var(--soft); }
+.fields input, .fields select { height: 32px; min-width: 0; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); user-select: text; outline: 0; }
+.fields input:focus { border-color: var(--accent); }
+.newname { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 5px 4px; border-top: 1px solid var(--line); }
+.newname span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.newname span:first-child, .newname .same { color: var(--soft); }
+.dialog .end { align-items: center; }

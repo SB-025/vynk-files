@@ -1,5 +1,5 @@
 import { Folder, FolderOpen } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Say } from "./App";
 import { api, type HomeInfo, type Recent } from "./api";
 import { parent, size, title, when } from "./format";
@@ -15,12 +15,21 @@ function Finder({ search, text, go, say }: { search: React.ReactNode; text: stri
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const show = () => {
-    if (open || !showsRecent()) return;
+    if (open) return;
     setOpen(true);
+    if (!showsRecent()) return setFiles([]);
     void api.recent().then(setFiles, () => {}); // searching works without them
   };
   const word = text.trim().toLowerCase();
-  const shown = open ? files.filter((f) => title(f.path).toLowerCase().includes(word)) : [];
+  const [hits, setHits] = useState<(Recent & { dir: boolean })[]>([]);
+  useEffect(() => {
+    if (!open || !word) return setHits([]);
+    let gone = false;
+    api.quick(word).then((h) => gone || setHits(h), () => {}); // Enter still searches in full
+    return () => void (gone = true);
+  }, [open, word]);
+  // as long as the PC's names aren't known yet, at least these
+  const shown = open && !(word && hits.length) ? files.filter((f) => title(f.path).toLowerCase().includes(word)) : [];
   const keys = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") {
       setOpen(false);
@@ -35,9 +44,23 @@ function Finder({ search, text, go, say }: { search: React.ReactNode; text: stri
   return (
     <div className="finder" ref={box} onFocus={(e) => e.target instanceof HTMLInputElement && show()} onMouseDown={show} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)} onKeyDown={keys}>
       {search}
-      {shown.length > 0 && (
+      {open && (hits.length > 0 || shown.length > 0) && (
         <div className="recents">
-          <Heading text="Recent files" />
+          {hits.length > 0 && <Heading text="On this PC" />}
+          {hits.map((f) => (
+            <div key={f.id} className="recent hit">
+              <button title={`Open ${f.path}`} onClick={() => (setOpen(false), f.dir ? go(f.path) : void api.openRecent(f.id).catch(say))}>
+                <FileIcon name={title(f.path)} dir={f.dir} size={22} />
+                <span>
+                  {title(f.path)}
+                  <small>{parent(f.path)}</small>
+                </span>
+              </button>
+              <button className="icon" aria-label={`Show ${title(f.path)} in its folder`} title="Show in its folder" onClick={() => go(parent(f.path))}><FolderOpen size={16} /></button>
+            </div>
+          ))}
+          {hits.length > 0 && <p className="tip">Press Enter for everything, also by what is in files.</p>}
+          {shown.length > 0 && <Heading text="Recent files" />}
           {shown.map((f) => (
             <div key={f.id} className="recent">
               <button title={`Open ${f.path}`} onClick={() => (setOpen(false), void api.openRecent(f.id).catch(say))}>

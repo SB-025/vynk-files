@@ -94,6 +94,8 @@ export default function App() {
   }, []);
   const undo = useCallback(() => void api.undo().then(say, say), [say]);
 
+  const redo = useCallback(() => void api.undo(true).then(say, say), [say]);
+
   const loadHome = useCallback(() => void api.home().then(setHome, say), [say]);
   useEffect(() => {
     loadHome();
@@ -155,7 +157,9 @@ export default function App() {
     else if (k === "w") closeTab(here);
     else if (k === "\\") split(here);
     else if (k === "z" && !(e.target instanceof HTMLInputElement)) {
-      if (!e.repeat && !e.shiftKey) undo();
+      if (!e.repeat) (e.shiftKey ? redo : undo)();
+    } else if (k === "y" && !(e.target instanceof HTMLInputElement)) {
+      if (!e.repeat) redo();
     } else if (k === "tab")
       setState((s) => {
         const at = s.tabs.findIndex((t) => t.id === s.active);

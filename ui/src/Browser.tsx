@@ -7,6 +7,7 @@ import type { Say, Tool, Work } from "./App";
 import { api, type HomeInfo, type Outcome, type Row, type SortKey, type Status, type ViewSpec } from "./api";
 import { count, crumbs, ext, items, join, parent, parseSearch, searchPath, size, title, when } from "./format";
 import Home from "./Home";
+import Rename from "./Rename";
 import Preview, { Thumb } from "./Preview";
 import SmartNotice from "./SmartNotice";
 import Versions from "./Versions";
@@ -70,6 +71,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
   const [editingPath, setEditingPath] = useState(false);
   const [peek, setPeek] = useState(false);
   /** Whose earlier versions are shown; null stands for the files that are gone from this folder. */
+  const [renames, setRenames] = useState<number[] | null>(null);
   const [past, setPast] = useState<Row | null | undefined>(undefined);
   const [understood, setUnderstood] = useState("");
   const [tiles, setTiles] = useState(() => localStorage.getItem("tiles") === "1");
@@ -118,6 +120,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     setMenu(null);
     setPeek(false);
     setPast(undefined);
+    setRenames(null);
     setUnderstood("");
     setEditingPath(false);
     scroller.current?.scrollTo(0, 0);
@@ -299,7 +302,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     zip: () => makeZip(false),
     unzip: () => makeZip(true),
     preview: () => setPeek((on) => !on && selection.current.focusId !== null),
-    rename: () => chosen().length === 1 && setRenaming(chosen()[0]),
+    rename: () => (chosen().length === 1 ? setRenaming(chosen()[0]) : chosen().length > 1 && setRenames(chosen())),
     location: () => {
       const row = chosen().length === 1 ? rowOf(chosen()[0]) : undefined;
       if (!row?.folder) return;
@@ -355,6 +358,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       if (k === "Escape") does(() => setMenu(null));
       return;
     }
+    if (renames) return;
     if (past !== undefined) {
       if (k === "Escape") does(() => setPast(undefined));
       return;
@@ -658,6 +662,19 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
         </>
       )}
       {peek && peeked && <Preview tab={tab} row={peeked} close={() => setPeek(false)} open={() => openRow(peeked)} />}
+      {renames && (
+        <Rename
+          tab={tab}
+          ids={renames}
+          close={() => (setRenames(null), scroller.current?.focus())}
+          say={say}
+          run={(rule) => {
+            setRenames(null);
+            scroller.current?.focus();
+            void operate(() => api.renameAll(tab, renames, rule), "Renamed #.");
+          }}
+        />
+      )}
       {past !== undefined && <Versions tab={tab} row={past} close={() => setPast(undefined)} say={say} openSettings={openSettings} done={(name) => (pending.current = { name })} />}
       {menu && <Menu at={menu} starred={favourites.includes(menu.row ? fullPath(menu.row) : path)} searching={!!search} other={other?.path ? title(other.path) : ""} close={() => setMenu(null)} act={act} many={sel.ids.size > 1} openTab={() => menu.row && openTab(fullPath(menu.row))} />}
     </section>
@@ -772,7 +789,7 @@ function Menu({ at, starred, searching, other, close, act, many, openTab }: { st
       ["Cut", "Ctrl+X", act.cut],
       ["Copy", "Ctrl+C", act.copy],
       ...(other ? ([[`Copy to ${other}`, "Other pane", act.copyOver], [`Move to ${other}`, "Other pane", act.moveOver]] as [string, string, () => unknown][]) : []),
-      ...(many ? [] : [["Rename", "F2", act.rename] as [string, string, () => unknown]]),
+      [many ? "Rename these…" : "Rename", "F2", act.rename],
       ["Move to Recycle Bin", "Delete", act.recycle],
       null,
       ...(at.row.dir && !many ? [star] : []),

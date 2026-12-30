@@ -15,6 +15,8 @@ use vynk_core::ask::Ask;
 use vynk_core::brain::Helper;
 use vynk_core::recent::{self, Recent};
 use vynk_core::disk::{self, Space, KindRow, SpaceView, Twins};
+use vynk_core::entry::Entry;
+use vynk_core::index::Index;
 use vynk_core::library::{Info, Library, Settings, Version};
 use vynk_core::ops::{self, OpError, Transfer, Ui};
 use vynk_core::places::{Drive, Place};
@@ -22,6 +24,7 @@ use vynk_core::search::Scope;
 use vynk_core::session::{Finder, Resync, Rows, Session, Status};
 use vynk_core::undo::{History, Kind, Report};
 use vynk_core::view::ViewSpec;
+use vynk_core::renames::{self, Plan, Rule};
 use vynk_core::{clipboard, paths, places, preview, shell};
 
 #[derive(Default)]
@@ -115,11 +118,12 @@ async fn open_folder(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, path: Stri
 
 /// Looks for `text` in the folder `base` and everything in it, or on the whole PC when `base` is empty.
 #[tauri::command]
-async fn search(app: AppHandle, tabs: State<'_, Tabs>, library: State<'_, Shelf>, tab: u32, label: String, base: String, text: String, spec: ViewSpec) -> Res<Status> {
+async fn search(app: AppHandle, tabs: State<'_, Tabs>, index: State<'_, Names>, library: State<'_, Shelf>, tab: u32, label: String, base: String, text: String, spec: ViewSpec) -> Res<Status> {
     let query = Ask::new(&text).ok_or("Type something to look for.")?;
     let folder = if base.is_empty() { None } else { Some(paths::parse(&base).ok_or("This folder can't be searched.")?) };
     let session = tabs.get_or_new(app, tab);
     let library = library.0.clone();
+    let index = index.0.clone();
     blocking(move || {
         let mut more: Vec<Finder> = Vec::new();
         if let Ok(l) = library {
@@ -133,8 +137,55 @@ async fn search(app: AppHandle, tabs: State<'_, Tabs>, library: State<'_, Shelf>
             None if query.broad() => Scope::places(),
             None => Scope::this_pc(),
         };
-        session.search(label, &scope, &query, spec, more);
+        session.search(label, &scope, Some(&index), &query, spec, more);
         session.status()
+    })
+    .await
+}
+
+/// The names on the PC's own drives.
+struct Names(Arc<Index>);
+
+#[derive(Serialize)]
+struct Hit {
+    id: usize,
+    path: PathBuf,
+    dir: bool,
+    at: i64,
+}
+
+/// The best few names that fit, while somebody is still typing. Empty until the names are known.
+#[tauri::command]
+async fn quick(app: AppHandle, text: String) -> Res<Vec<Hit>> {
+    blocking(move || {
+        let index = &app.state::<Names>().0;
+        let Some(query) = Ask::new(&text).filter(|_| index.ready()) else { return Vec::new() };
+        let mut found: Vec<Entry> = Vec::new();
+        for (stage, scope) in Scope::this_pc().stages.into_iter().enumerate() {
+            for root in scope {
+                if stage == 0 || places::practice().is_none() {
+                    found.extend(index.find(&root, &query, false, &[], 5000, &|| false));
+                }
+            }
+        }
+        // the best match first, then what changed last; the user's own folders come before the rest
+        let mine: Vec<PathBuf> = places::places().into_iter().map(|p| p.path).collect();
+        found.sort_by_cached_key(|e| {
+            let path = e.path(std::path::Path::new(""));
+            (e.rank, !mine.iter().any(|m| path.starts_with(m)), std::cmp::Reverse(e.modified))
+        });
+        let shown = app.state::<Shown>();
+        let mut out: Vec<Hit> = Vec::new();
+        for e in found {
+            let path = e.path(std::path::Path::new(""));
+            if out.len() == 8 {
+                break;
+            }
+            if !out.iter().any(|h| h.path == path) {
+                out.push(Hit { id: shown.id(&path), dir: e.is_dir(), at: e.modified, path });
+            }
+        }
+        out
     })
     .await
 }
@@ -213,6 +264,15 @@ async fn home() -> Res<Home> {
 /// Every file the Home page has shown, so that it can only ask for those. A number stays with its file.
 #[derive(Default)]
 struct Shown(Mutex<Vec<PathBuf>>);
+impl Shown {
+    fn id(&self, path: &PathBuf) -> usize {
+        let mut all = self.0.lock();
+        all.iter().position(|p| p == path).unwrap_or_else(|| {
+            all.push(path.clone());
+            all.len() - 1
+        })
+    }
+}
 
 #[derive(Serialize)]
 struct RecentRow {
@@ -226,17 +286,7 @@ async fn recent(app: AppHandle) -> Res<Vec<RecentRow>> {
     blocking(move || {
         let files = recent::recent(8);
         let shown = app.state::<Shown>();
-        let mut shown = shown.0.lock();
-        files
-            .into_iter()
-            .map(|file| {
-                let id = shown.iter().position(|p| *p == file.path).unwrap_or_else(|| {
-                    shown.push(file.path.clone());
-                    shown.len() - 1
-                });
-                RecentRow { id, file }
-            })
-            .collect()
+        files.into_iter().map(|file| RecentRow { id: shown.id(&file.path), file }).collect()
     })
     .await
 }
@@ -276,6 +326,38 @@ async fn rename(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, ta
         let r = finish(&app.state::<History>(), Kind::Rename, ops::rename(&path, &name, ui));
         if r.as_ref().is_ok_and(|o| o.undoable > 0) {
             s.renamed(id, &name);
+        }
+        s.refresh();
+        r
+    })
+    .await?
+}
+
+/// The chosen items in the order they are shown, and whether each is a folder.
+fn in_order(s: &Session, ids: &[u32]) -> Res<Vec<(PathBuf, bool)>> {
+    let ids = s.resync(ids.to_vec(), None).ids;
+    Ok(chosen(s, &ids)?.into_iter().map(|p| (p.is_dir(), p)).map(|(d, p)| (p, d)).collect())
+}
+
+#[tauri::command]
+async fn plan_names(tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, rule: Rule) -> Res<Vec<Plan>> {
+    let s = tabs.get(tab)?;
+    blocking(move || Ok(renames::plan(&in_order(&s, &ids)?, &rule))).await?
+}
+
+#[tauri::command]
+async fn rename_all(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, rule: Rule) -> Res<Outcome> {
+    let (s, ui) = (tabs.get(tab)?, Ui::Window(hwnd(&window)?));
+    blocking(move || {
+        let _busy = Busy::new();
+        let items = in_order(&s, &ids)?;
+        let r = finish(&app.state::<History>(), Kind::Rename, renames::rename(&items, &rule, ui));
+        for (id, (path, _)) in s.resync(ids, None).ids.into_iter().zip(&items) {
+            if std::fs::symlink_metadata(paths::verbatim(path)).is_err()
+                && let Some(p) = renames::plan(&items, &rule).iter().find(|p| path.file_name().is_some_and(|n| n.to_string_lossy() == p.old))
+            {
+                s.renamed(id, &p.new);
+            }
         }
         s.refresh();
         r
@@ -563,11 +645,12 @@ async fn send_to(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, t
 }
 
 #[tauri::command]
-async fn undo(app: AppHandle, window: WebviewWindow) -> Res<String> {
+async fn undo(app: AppHandle, window: WebviewWindow, again: bool) -> Res<String> {
     let ui = Ui::Window(hwnd(&window)?);
     blocking(move || {
         let _busy = Busy::new();
-        let r = app.state::<History>().undo(ui);
+        let history = app.state::<History>();
+        let r = if again { history.redo(ui) } else { history.undo(ui) };
         let all: Vec<Arc<Session>> = app.state::<Tabs>().0.lock().values().cloned().collect();
         all.iter().for_each(|s| s.refresh());
         match r {
@@ -692,6 +775,11 @@ fn main() {
                 Library::start(dir, roots, Box::new(move |background| Box::new(Helper::new(model.clone(), background))))
             });
             app.manage(Shelf(library));
+            let (roots, left_out) = match places::practice() {
+                Some(p) => (vec![p], Vec::new()),
+                None => (places::drives().into_iter().filter(|d| d.kind == "disk").map(|d| d.path).collect(), std::env::var_os("SystemRoot").map(PathBuf::from).into_iter().collect()),
+            };
+            app.manage(Names(Index::start(roots, left_out)));
             // Now and then the event loop goes to sleep after its window has closed, or never hears that it did when that was
             // during the start, and the program stays behind unseen. So the window itself is watched.
             let window = app.get_webview_window("main").and_then(|w| hwnd(&w).ok());
@@ -728,7 +816,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_folder, search, stop, resolve, close_tab, refresh, set_view, rows, range, resync, locate, find_prefix, home, open_file, new_folder, rename, recycle, copy, paste,
             drop_files, windows_menu, drag_out, send_to, undo, preview_text, explain, library, set_library,
-            forget_versions, versions, bring_back, cancel, zip, read_space, view_space, view_types, recent, open_recent, find_twins, recycle_twins, drop_found, quit
+            forget_versions, versions, bring_back, cancel, zip, read_space, view_space, view_types, recent, open_recent, quick, plan_names, rename_all, find_twins, recycle_twins, drop_found, quit
         ])
         .run(tauri::generate_context!())
         .expect("VynK Files could not start");

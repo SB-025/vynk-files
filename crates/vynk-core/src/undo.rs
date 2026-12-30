@@ -164,9 +164,13 @@ struct Step {
     pairs: Vec<(PathBuf, PathBuf)>,
 }
 
-/// The operations that can be undone, the latest last.
+/// The operations that can be undone and those that were, the latest last.
 #[derive(Default)]
-pub struct History(Mutex<Vec<Step>>);
+pub struct History {
+    steps: Mutex<Vec<Step>>,
+    /// For copies the pairs say where the copy was, and where it is in the Recycle Bin.
+    undone: Mutex<Vec<Step>>,
+}
 
 const KEEP: usize = 100;
 
@@ -179,7 +183,16 @@ impl History {
         if pairs.is_empty() {
             return;
         }
-        let mut steps = self.0.lock();
+        // after something new, what was undone before no longer fits
+        self.undone.lock().clear();
+        self.keep(kind, pairs);
+    }
+
+    fn keep(&self, kind: Kind, pairs: Vec<(PathBuf, PathBuf)>) {
+        if pairs.is_empty() {
+            return;
+        }
+        let mut steps = self.steps.lock();
         steps.push(Step { kind, pairs });
         if steps.len() > KEEP {
             steps.remove(0);
@@ -188,17 +201,19 @@ impl History {
 
     /// Takes back the latest operation and says what was done. Items that could not be taken back stay for another try.
     pub fn undo(&self, ui: Ui) -> Result<String, OpError> {
-        let Some(step) = self.0.lock().pop() else { return Err(OpError::Refused("There's nothing to undo.".into())) };
+        let Some(step) = self.steps.lock().pop() else { return Err(OpError::Refused("There's nothing to undo.".into())) };
         let total = step.pairs.len();
-        let (mut left, mut first_error) = (Vec::new(), None);
+        let (mut left, mut first_error, mut again) = (Vec::new(), None, Vec::new());
         if matches!(step.kind, Kind::Copy | Kind::Made) {
             let (there, _): (Vec<_>, Vec<_>) = step.pairs.into_iter().partition(|(_, to)| exists(to));
             let made: Vec<PathBuf> = there.iter().map(|(_, to)| to.clone()).collect();
-            if !made.is_empty()
-                && let (_, Err(e)) = ops::recycle(&made, ui)
-            {
-                left = there.into_iter().filter(|(_, to)| exists(to)).collect();
-                first_error = Some(e);
+            if !made.is_empty() {
+                let (report, result) = ops::recycle(&made, ui);
+                again = report.pairs;
+                if let Err(e) = result {
+                    left = there.into_iter().filter(|(_, to)| exists(to)).collect();
+                    first_error = Some(e);
+                }
             }
         } else {
             // backwards: what was moved last may stand in the way of what was moved first
@@ -208,17 +223,24 @@ impl History {
                     Kind::Recycle => restore(&from, &to, ui),
                     _ => put_back(&from, &to, ui),
                 };
-                if let Err(e) = r {
-                    first_error.get_or_insert(e);
-                    left.push((from, to));
+                match r {
+                    Ok(()) => again.push((from, to)),
+                    Err(e) => {
+                        first_error.get_or_insert(e);
+                        left.push((from, to));
+                    }
                 }
             }
             left.reverse();
+            again.reverse();
         }
         let done = total - left.len();
         // a new folder with something in it will not become empty by trying again
         if step.kind != Kind::NewFolder {
-            self.add(step.kind, left);
+            self.keep(step.kind, left);
+        }
+        if !again.is_empty() {
+            self.undone.lock().push(Step { kind: step.kind, pairs: again });
         }
         if let Some(e) = first_error {
             return Err(if done == 0 { e } else { OpError::Refused(format!("{} of {total} undone. {e}", done)) });
@@ -227,14 +249,67 @@ impl History {
             Kind::Move => format!("Moved {} back.", things(done)),
             Kind::Copy => format!("Undid the copy of {}. The copies are in the Recycle Bin.", things(done)),
             Kind::Made => "Moved it to the Recycle Bin.".into(),
+            Kind::Rename if done > 1 => format!("Undid the rename of {}.", things(done)),
             Kind::Rename => "Undid the rename.".into(),
             Kind::Recycle => format!("Restored {}.", things(done)),
             Kind::NewFolder => "Removed the new folder.".into(),
         })
     }
+
+    /// Does again what was undone last. As careful as undo: nothing is replaced.
+    pub fn redo(&self, ui: Ui) -> Result<String, OpError> {
+        let Some(step) = self.undone.lock().pop() else { return Err(OpError::Refused("There's nothing to redo.".into())) };
+        let total = step.pairs.len();
+        let (mut done, mut left, mut first_error) = (Vec::new(), Vec::new(), None);
+        if step.kind == Kind::Recycle {
+            let (there, gone): (Vec<_>, Vec<_>) = step.pairs.into_iter().partition(|(from, _)| exists(from));
+            if there.is_empty() {
+                return Err(OpError::Refused(format!("{} moved or renamed since, so nothing was deleted.", if gone.len() == 1 { "The item was" } else { "The items were" })));
+            }
+            let items: Vec<PathBuf> = there.iter().map(|(from, _)| from.clone()).collect();
+            let (report, result) = ops::recycle(&items, ui);
+            done = report.pairs;
+            if let Err(e) = result {
+                left = there.into_iter().filter(|(from, _)| exists(from)).collect();
+                first_error = Some(e);
+            }
+        } else {
+            for (from, to) in step.pairs {
+                let r = match step.kind {
+                    Kind::Copy | Kind::Made => restore(&from, &to, ui),
+                    Kind::NewFolder => std::fs::create_dir(verbatim(&to)).map_err(OpError::from),
+                    _ => put_back(&to, &from, ui),
+                };
+                match r {
+                    Ok(()) if matches!(step.kind, Kind::Copy | Kind::Made) => done.push((from.clone(), from)),
+                    Ok(()) => done.push((from, to)),
+                    Err(e) => {
+                        first_error.get_or_insert(e);
+                        left.push((from, to));
+                    }
+                }
+            }
+        }
+        let n = done.len();
+        self.keep(step.kind, done);
+        if !left.is_empty() {
+            self.undone.lock().push(Step { kind: step.kind, pairs: left });
+        }
+        if let Some(e) = first_error {
+            return Err(if n == 0 { e } else { OpError::Refused(format!("{n} of {total} done again. {e}")) });
+        }
+        Ok(match step.kind {
+            Kind::Move => format!("Moved {} again.", things(n)),
+            Kind::Copy => format!("Copied {} again.", things(n)),
+            Kind::Made => "Brought it back.".into(),
+            Kind::Rename => format!("Renamed {} again.", things(n)),
+            Kind::Recycle => format!("Moved {} to the Recycle Bin again.", things(n)),
+            Kind::NewFolder => "Made the folder again.".into(),
+        })
+    }
 }
 
-fn put_back(from: &Path, to: &Path, ui: Ui) -> Result<(), OpError> {
+pub(crate) fn put_back(from: &Path, to: &Path, ui: Ui) -> Result<(), OpError> {
     let name = from.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let dir = from.parent().unwrap_or(Path::new(""));
     if !exists(to) {
@@ -329,6 +404,39 @@ mod tests {
         h.undo(UI).unwrap();
         assert_eq!(fs::read_to_string(d.path().join("dir/in")).unwrap(), "in");
         assert_eq!(fs::read_to_string(d.path().join("f.txt")).unwrap(), "f");
+        h.redo(UI).unwrap();
+        assert!(!d.path().join("dir").exists() && !d.path().join("f.txt").exists());
+        h.undo(UI).unwrap();
+        assert_eq!(fs::read_to_string(d.path().join("dir/in")).unwrap(), "in");
+    }
+
+    #[test]
+    fn redo_copies_and_folders() {
+        let d = tempfile::tempdir().unwrap();
+        let p = |s: &str| d.path().join(s);
+        fs::create_dir(p("b")).unwrap();
+        fs::write(p("f"), "f").unwrap();
+        let h = History::default();
+        let (r, ok) = transfer(Transfer::Copy, &[p("f")], &p("b"), UI);
+        ok.unwrap();
+        h.add(Kind::Copy, r.pairs);
+        h.undo(UI).unwrap();
+        assert!(!p("b").join("f").exists());
+        h.redo(UI).unwrap();
+        assert_eq!(fs::read_to_string(p("b").join("f")).unwrap(), "f");
+        assert!(h.redo(UI).is_err(), "only once");
+        // take the copy out of the Recycle Bin again, so that the test leaves nothing there
+        h.undo(UI).unwrap();
+        h.redo(UI).unwrap();
+        let made = new_folder(d.path()).unwrap();
+        h.add(Kind::NewFolder, vec![(p(&made), p(&made))]);
+        h.undo(UI).unwrap();
+        assert!(!p(&made).exists());
+        h.redo(UI).unwrap();
+        assert!(p(&made).is_dir());
+        h.undo(UI).unwrap();
+        h.add(Kind::Rename, vec![(p("f"), p("f"))]);
+        assert!(h.redo(UI).is_err(), "something new came after");
     }
 
     #[test]

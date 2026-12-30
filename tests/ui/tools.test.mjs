@@ -37,7 +37,7 @@ run("tools", 9353, (h) => {
   ok("the list is below the box", await p.evaluate(() => document.querySelector(".recents").getBoundingClientRect().top >= document.querySelector(".home .filter").getBoundingClientRect().bottom));
   ok("recent files", r.includes("b.txt") && r.includes("bill.pdf") && !r.includes("setup.exe"), r.join());
   await box.fill("bil");
-  ok("typing narrows them", (await recents()).join() === "bill.pdf");
+  ok("typing narrows them", await until(async () => (await recents()).join() === "bill.pdf"));
   await box.press("ArrowDown");
   ok("arrow keys reach them", await p.evaluate(() => /bill\.pdf/.test(document.activeElement.textContent)));
   await p.keyboard.press("Escape");
