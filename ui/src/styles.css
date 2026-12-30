@@ -13,6 +13,8 @@
   color: var(--text);
   background: var(--bg);
 }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; overflow: hidden; }
 body { user-select: none; cursor: default; }

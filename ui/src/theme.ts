@@ -9,7 +9,8 @@ export const savedTheme = (): Theme => {
 
 export function applyTheme(theme: Theme) {
   localStorage.setItem("theme", theme);
-  document.documentElement.style.colorScheme = theme === "system" ? "light dark" : theme;
+  // the rules are in styles.css: the build rewrites light-dark() and would not notice a style set from here
+  document.documentElement.dataset.theme = theme;
   // the title bar too
   getCurrentWindow().setTheme(theme === "system" ? null : theme).catch(() => {});
 }
