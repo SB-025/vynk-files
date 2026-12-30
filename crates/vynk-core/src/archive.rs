@@ -74,10 +74,8 @@ pub fn save_new(dir: &Path, stem: &str, dot: &str, content: &[u8]) -> Res<PathBu
     Ok(path)
 }
 
-/// Packs `items` into a new archive beside the first of them; `kind` is one of `KINDS`. Returns its path.
-pub fn pack(items: &[PathBuf], kind: &str, progress: Progress) -> Res<PathBuf> {
-    let Some(first) = items.first() else { return Err(ZipError::Refused("Nothing is selected.".into())) };
-    let dir = first.parent().ok_or_else(|| ZipError::Refused("A whole drive can't be packed.".into()))?;
+/// Each item with the name it is to have beside the others.
+pub(crate) fn named(items: &[PathBuf]) -> Vec<(PathBuf, String)> {
     let mut names = std::collections::HashSet::new();
     let mut list = Vec::new();
     for item in items {
@@ -91,6 +89,14 @@ pub fn pack(items: &[PathBuf], kind: &str, progress: Progress) -> Res<PathBuf> {
         }
         list.push((item.clone(), inside));
     }
+    list
+}
+
+/// Packs `items` into a new archive beside the first of them; `kind` is one of `KINDS`. Returns its path.
+pub fn pack(items: &[PathBuf], kind: &str, progress: Progress) -> Res<PathBuf> {
+    let Some(first) = items.first() else { return Err(ZipError::Refused("Nothing is selected.".into())) };
+    let dir = first.parent().ok_or_else(|| ZipError::Refused("A whole drive can't be packed.".into()))?;
+    let list = named(items);
     let stem = if items.len() == 1 && !first.is_dir() { first.file_stem() } else { first.file_name() }.unwrap_or_default().to_string_lossy();
     let dot = KINDS.iter().find(|k| **k == kind).ok_or_else(|| ZipError::Refused("VynK Files doesn't make this kind of archive.".into()))?;
     let (path, file) = unique(dir, &stem, &format!(".{dot}"), create_new)?;
@@ -233,17 +239,17 @@ pub(crate) fn date(millis: i64) -> DateTime {
     date.unwrap_or_default()
 }
 
-struct Item {
-    from: PathBuf,
+pub(crate) struct Item {
+    pub from: PathBuf,
     /// Its path in the archive.
-    inside: String,
+    pub inside: String,
     /// None for a folder.
-    size: Option<u64>,
-    modified: i64,
+    pub size: Option<u64>,
+    pub modified: i64,
 }
 
 /// Files and folders with everything in them, each under the name it is to have.
-fn gather(items: &[(PathBuf, String)], progress: Progress) -> Res<Vec<Item>> {
+pub(crate) fn gather(items: &[(PathBuf, String)], progress: Progress) -> Res<Vec<Item>> {
     let mut all = Vec::new();
     let mut add = |from: PathBuf, inside: String, size: Option<u64>, modified: i64| all.push(Item { from, inside, size, modified });
     for (item, inside) in items {

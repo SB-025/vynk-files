@@ -113,15 +113,25 @@ fn lanes(p: &Path) -> usize {
     if r.is_err() || answer.IncursSeekPenalty { 1 } else { std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(4, 8) }
 }
 
+/// How many bytes still fit where a folder is.
+pub(crate) fn room(p: &Path) -> Option<u64> {
+    let mut free = 0;
+    unsafe { GetDiskFreeSpaceExW(PCWSTR(wide(p).as_ptr()), Some(&mut free), None, None).ok()? };
+    Some(free)
+}
+
+pub(crate) fn hide(p: &Path) {
+    let _ = unsafe { SetFileAttributesW(PCWSTR(wide(verbatim(p)).as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(0x12)) };
+}
+
 /// Whether the target takes it all: room, permission, and files of that size.
 fn takes(dest: &Path, plan: &Plan) -> bool {
     let Some(v) = volume(dest) else { return false };
-    let mut free = 0;
+    if room(dest).is_none_or(|free| free < plan.total + (64 << 20)) {
+        return false;
+    }
     let mut fs = [0u16; 32];
     unsafe {
-        if GetDiskFreeSpaceExW(PCWSTR(wide(dest).as_ptr()), Some(&mut free), None, None).is_err() || free < plan.total + (64 << 20) {
-            return false;
-        }
         if GetVolumeInformationW(PCWSTR(v.as_ptr()), None, None, None, None, Some(&mut fs)).is_err() {
             return false;
         }

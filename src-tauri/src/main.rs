@@ -20,6 +20,7 @@ use vynk_core::index::Index;
 use vynk_core::library::{Info, Library, Settings, Version};
 use vynk_core::ops::{self, OpError, Transfer, Ui};
 use vynk_core::places::{Drive, Place};
+use vynk_core::rules::{FolderRule, Rules, Step as RuleStep};
 use vynk_core::search::Scope;
 use vynk_core::session::{Finder, Groups, Resync, Rows, Session, Status};
 use vynk_core::undo::{History, Kind, Report};
@@ -1015,6 +1016,8 @@ impl Found {
 struct Finds {
     space: Mutex<Option<Space>>,
     twins: Mutex<Vec<Twins>>,
+    /// What the folder rules would do, as it was shown.
+    steps: Mutex<Vec<RuleStep>>,
 }
 
 /// Works out what fills a folder or drive. Nothing when cancelled.
@@ -1076,6 +1079,60 @@ async fn recycle_twins(app: AppHandle, window: WebviewWindow, ids: Vec<u32>) -> 
         r
     })
     .await?
+}
+
+#[tauri::command]
+async fn pick_folder(window: WebviewWindow) -> Res<Option<PathBuf>> {
+    let owner = hwnd(&window)?;
+    blocking(move || shell::pick_folder(owner)).await?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rules(all: State<'_, Rules>) -> Vec<FolderRule> {
+    all.all()
+}
+
+#[tauri::command]
+async fn set_rules(app: AppHandle, rules: Vec<FolderRule>) -> Res<()> {
+    blocking(move || app.state::<Rules>().set(rules)).await?
+}
+
+#[derive(Serialize)]
+struct Planned {
+    steps: Vec<RuleStep>,
+    more: usize,
+}
+
+/// What the rules would do now. It is kept, so that exactly this can be done.
+#[tauri::command]
+async fn plan_rules(app: AppHandle, window: WebviewWindow) -> Res<Planned> {
+    let finds = app.state::<Found>().of(&window);
+    blocking(move || {
+        let all: Vec<_> = app.state::<Rules>().all().into_iter().enumerate().collect();
+        let steps = vynk_core::rules::plan(&all, &|_, _| false);
+        let shown = Planned { steps: steps.iter().take(500).cloned().collect(), more: steps.len().saturating_sub(500) };
+        *finds.steps.lock() = steps;
+        shown
+    })
+    .await
+}
+
+fn run_rules(app: &AppHandle, steps: Vec<RuleStep>, ui: Ui, step: &(dyn Fn(u64, u64) -> bool + Sync)) -> Res<Outcome> {
+    let _busy = Busy::new();
+    let (reports, undoable, r) = app.state::<Rules>().apply(steps, ui, &mut |a, b| step(a, b));
+    let history = app.state::<History>();
+    let lost = reports.iter().map(|r| r.1.lost).sum();
+    reports.into_iter().for_each(|(kind, r)| history.add(kind, r.pairs));
+    refresh_all(app);
+    or_cancelled(r).map(|r| Outcome { done: r.is_some(), undoable, lost, kept: false })
+}
+
+#[tauri::command]
+async fn apply_rules(app: AppHandle, window: WebviewWindow, id: u32) -> Res<Outcome> {
+    let ui = Ui::Window(hwnd(&window)?);
+    let steps = std::mem::take(&mut *app.state::<Found>().of(&window).steps.lock());
+    let handle = app.clone();
+    job(app, id, move |step| run_rules(&handle, steps, ui, step)).await?
 }
 
 /// Lets go of what the tool window needed.
@@ -1317,6 +1374,21 @@ fn main() {
                 tags::start(d.join("tags.json"));
                 remote::start(d.join("connections"));
             }
+            app.manage(Rules::read(dir.as_ref().map(|d| d.join("rules.json")).unwrap_or_default()));
+            let handle = app.handle().clone();
+            let pause = Duration::from_secs(if places::practice().is_some() { 1 } else { 10 });
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(pause);
+                    let steps = handle.state::<Rules>().look();
+                    if !steps.is_empty()
+                        && let Ok(o) = run_rules(&handle, steps, Ui::Silent, &|_, _| true)
+                        && o.undoable > 0
+                    {
+                        tell(&handle, "rules-ran", o.undoable);
+                    }
+                }
+            });
             let library = dir.and_then(|dir| {
                 let model = dir.join("model");
                 let roots = places::places().into_iter().map(|p| p.path).collect();
@@ -1384,7 +1456,7 @@ fn main() {
             });
         })
         .invoke_handler(tauri::generate_handler![
-            open_folder, search, stop, resolve, close_tab, refresh, set_view, rows, groups, restore, erase, range, resync, locate, find_prefix, home, open_file, new_folder, rename, recycle, copy, paste,
+            open_folder, search, stop, resolve, close_tab, refresh, set_view, pick_folder, rules, set_rules, plan_rules, apply_rules, rows, groups, restore, erase, range, resync, locate, find_prefix, home, open_file, new_folder, rename, recycle, copy, paste,
             drop_files, windows_menu, drag_out, send_to, undo, preview_text, explain, library, set_library,
             forget_versions, versions, bring_back, cancel, zip, convert, takes_over, started_with, duplicate, set_tag, compare, read_details, folder_size, view_map, fetch, unlock, read_space, view_space, view_types, recent, open_recent, quick, plan_names, rename_all, find_twins, recycle_twins, drop_found, quit,
             phones, eject, can_connect, get_helper, probe, connect, disconnect, save_back, new_window, handed

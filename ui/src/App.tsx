@@ -1,12 +1,15 @@
-import { ChartPie, CirclePlus, Copy, Folder, Home as HomeIcon, Pin, Plus, Settings as Cog, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowDownWideNarrow, ChartPie, CirclePlus, Copy, Folder, Home as HomeIcon, Pin, Plus, Settings as Cog, Sparkles, Trash2, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type HomeInfo, type Place } from "./api";
 import Browser from "./Browser";
 import Connect from "./Connect";
-import { BIN, parseSearch, searchPath, title } from "./format";
+import { BIN, isPlace, items, parseSearch, searchPath, title } from "./format";
 import { PlaceIcon } from "./icons";
+import { commandOf, keyOf, withKey } from "./keys";
+import Shortcuts from "./Shortcuts";
+import Rules from "./Rules";
 import Popup, { colours } from "./Popup";
 import Settings from "./Settings";
 import { Heading } from "./Letters";
@@ -44,7 +47,7 @@ const savedFavourites = (): string[] => {
   }
   return [];
 };
-export type Tool = { kind: "space" | "duplicates"; path: string };
+export type Tool = { kind: "space" | "duplicates" | "rules"; path: string };
 /** Shows long work with its progress and a way to stop it. */
 export type Work = <T>(label: string, f: (job: number) => Promise<T>) => Promise<T>;
 
@@ -87,6 +90,7 @@ export default function App({ given }: { given: string | null }) {
   const [toast, setToast] = useState<{ text: string; undo?: boolean } | null>(null);
   const toastTimer = useRef(0);
   const [settings, setSettings] = useState(false);
+  const [keys, setKeys] = useState(false);
   const [tool, setTool] = useState<Tool | null>(null);
   const [work, setWork] = useState<{ job: number; label: string }[]>([]);
   const [closing, setClosing] = useState(false);
@@ -100,7 +104,7 @@ export default function App({ given }: { given: string | null }) {
     const off = listen<{ window: string; what: [number, string, string] }>("copy-saved", ({ payload: p }) => p.window === label && setCopies((c) => [...c.filter((x) => x[0] !== p.what[0]), p.what]));
     return () => void off.then((f) => f());
   }, []);
-  const busyDialog = settings || !!tool || closing || connecting || !!question;
+  const busyDialog = settings || keys || !!tool || closing || connecting || !!question;
   const runWork = useCallback<Work>(async (label, f) => {
     const job = nextJob();
     setWork((w) => [...w, { job, label }]);
@@ -112,6 +116,10 @@ export default function App({ given }: { given: string | null }) {
   }, []);
   useEffect(() => {
     const off = listen("still-busy", () => setClosing(true));
+    return () => void off.then((f) => f());
+  }, []);
+  useEffect(() => {
+    const off = listen<{ window: string; what: number }>("rules-ran", ({ payload: p }) => p.window === label && say(`Your folder rules sorted ${items(p.what)}.`, true));
     return () => void off.then((f) => f());
   }, []);
   const [favourites, setFavourites] = useState(savedFavourites);
@@ -249,31 +257,32 @@ export default function App({ given }: { given: string | null }) {
   const herePath = pathOf(pane);
 
   const onKey = (e: KeyboardEvent) => {
-    const k = e.key.toLowerCase();
     if (busyDialog || tabMenu) return;
-    if (k === "f2" && e.shiftKey && here.panes[1]) {
-      e.preventDefault();
-      return change(active, (t) => ({ ...t, comparing: !t.comparing }));
-    }
-    if (k === "f6" && here.panes[1]) {
-      e.preventDefault();
-      return change(active, (t) => ({ ...t, focus: 1 - t.focus }));
-    }
-    if (!e.ctrlKey || e.altKey) return;
-    if (k === "t") e.shiftKey ? reopen() : openTab();
-    else if (k === "w") closeTab(here);
-    else if (k === "\\") split(here);
-    else if (k === "z" && !(e.target instanceof HTMLInputElement)) {
-      if (!e.repeat) (e.shiftKey ? redo : undo)();
-    } else if (k === "y" && !(e.target instanceof HTMLInputElement)) {
-      if (!e.repeat) redo();
-    } else if (k === "tab")
+    const typing = e.target instanceof HTMLInputElement;
+    const turn = (by: number) =>
       setState((s) => {
         const at = s.tabs.findIndex((t) => t.id === s.active);
-        return { ...s, active: s.tabs[(at + (e.shiftKey ? -1 : 1) + s.tabs.length) % s.tabs.length].id };
+        return { ...s, active: s.tabs[(at + by + s.tabs.length) % s.tabs.length].id };
       });
+    const does: Partial<Record<NonNullable<ReturnType<typeof commandOf>>, () => unknown>> = {
+      newTab: () => openTab(),
+      reopenTab: reopen,
+      closeTab: () => closeTab(here),
+      nextTab: () => turn(1),
+      lastTab: () => turn(-1),
+      panes: () => split(here),
+      settings: () => setSettings(true),
+      ...(here.panes[1] && {
+        compare: () => change(active, (t) => ({ ...t, comparing: !t.comparing })),
+        otherPane: () => change(active, (t) => ({ ...t, focus: 1 - t.focus })),
+      }),
+      ...(!typing && { undo: () => e.repeat || undo(), redo: () => e.repeat || redo() }),
+    };
+    const what = commandOf(e);
+    const act = what && does[what];
+    if (act) act();
     // the web view's own shortcuts have no place in a file manager
-    else if (!["r", "p", "g", "j"].includes(k)) return;
+    else if (!e.ctrlKey || e.altKey || !["r", "p", "g", "j", "h", "+", "-", "0"].includes(e.key.toLowerCase())) return;
     e.preventDefault();
   };
   const dropRef = useRef((_id: number, _at: [number, number]) => {});
@@ -385,7 +394,7 @@ export default function App({ given }: { given: string | null }) {
             )}
           </div>
         ))}
-        <button className="icon" aria-label="New tab" title="New tab (Ctrl+T)" onClick={() => openTab()}>
+        <button className="icon" aria-label="New tab" title={withKey("New tab", "newTab")} onClick={() => openTab()}>
           <Plus size={16} />
         </button>
       </div>
@@ -456,6 +465,10 @@ export default function App({ given }: { given: string | null }) {
           <Copy size={17} />
           <span>Duplicate files</span>
         </button>
+        <button className="side" onClick={() => setTool({ kind: "rules", path: herePath && !parseSearch(herePath) && !isPlace(herePath) ? herePath : (home.places.find((p) => p.kind === "downloads")?.path ?? "") })}>
+          <ArrowDownWideNarrow size={17} />
+          <span>Folder rules</span>
+        </button>
         <button className="side foot" onClick={() => setSettings(true)}>
           <Cog size={17} />
           <span>Settings</span>
@@ -503,14 +516,16 @@ export default function App({ given }: { given: string | null }) {
             [tabMenu.tab.pinned ? "Unpin" : "Pin", "", () => pin(tabMenu.tab)],
             ["Open another like this", "", () => add({ ...back(keep(tabMenu.tab)), pinned: false })],
             ...(tabs.length > 1 ? [["Move to a new window", "", () => pullOut(tabMenu.tab, null)] as [string, string, () => unknown]] : []),
-            ["Reopen closed tab", "Ctrl+Shift+T", reopen],
+            ["Reopen closed tab", keyOf("reopenTab"), reopen],
             null,
-            ["Close", "Ctrl+W", () => closeTab(tabMenu.tab)],
+            ["Close", keyOf("closeTab"), () => closeTab(tabMenu.tab)],
             ["Close the others", "", () => tabs.filter((t) => t.id !== tabMenu.tab.id && !t.pinned).forEach(closeTab)],
           ]}
         />
       )}
-      {settings && <Settings close={() => setSettings(false)} say={say} />}
+      {settings && <Settings close={() => setSettings(false)} say={say} openKeys={() => (setSettings(false), setKeys(true))} />}
+      {keys && <Shortcuts close={() => setKeys(false)} />}
+      {tool?.kind === "rules" && <Rules folder={tool.path} close={() => setTool(null)} say={say} work={runWork} />}
       {tool?.kind === "space" && <Space path={tool.path} drives={home.drives} close={() => setTool(null)} say={say} go={(p) => (setTool(null), go(pane.id, p))} />}
       {tool?.kind === "duplicates" && <Duplicates path={tool.path} close={() => setTool(null)} say={say} go={(p) => (setTool(null), go(pane.id, p))} />}
       {connecting && <Connect close={() => setConnecting(false)} work={runWork} done={(p) => (setConnecting(false), loadHome(), go(pane.id, p))} />}

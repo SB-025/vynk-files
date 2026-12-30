@@ -25,7 +25,18 @@ export type Outcome = { done: boolean; undoable: number; lost: number; /** Asked
 /** A row's position and id. */
 export type Found = [number, number] | null;
 
+export type When = { what: "any" } | { what: "name" | "ending" | "kind"; value: string } | { what: "larger" | "smaller" | "older" | "newer"; value: number };
+export type Then = { what: "move"; to: string; sub: string } | { what: "rename"; name: string } | { what: "recycle" };
+export type FolderRule = { name: string; folder: string; auto: boolean; when: When[]; then: Then };
+/** `to` is null for the Recycle Bin. */
+export type RuleStep = { from: string; to: string | null; rule: number };
+
 export const api = {
+  pickFolder: () => invoke<string | null>("pick_folder"),
+  rules: () => invoke<FolderRule[]>("rules"),
+  setRules: (rules: FolderRule[]) => invoke<void>("set_rules", { rules }),
+  planRules: () => invoke<{ steps: RuleStep[]; more: number }>("plan_rules"),
+  applyRules: (id: number) => invoke<Outcome>("apply_rules", { id }),
   open: (tab: number, path: string, spec: ViewSpec) => invoke<Status>("open_folder", { tab, path, spec }),
   search: (tab: number, label: string, base: string, text: string, spec: ViewSpec) => invoke<Status>("search", { tab, label, base, text, spec }),
   stop: (tab: number) => invoke<void>("stop", { tab }),

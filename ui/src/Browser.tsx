@@ -12,6 +12,7 @@ import Details from "./Details";
 import Column from "./Column";
 import { dragging, report } from "./job";
 import { Lines } from "./lines";
+import { type Command, commandOf, keyOf, withKey } from "./keys";
 import Password from "./Password";
 import Popup, { type Item } from "./Popup";
 import Preview, { Thumb } from "./Preview";
@@ -83,8 +84,8 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
   const [locked, setLocked] = useState<{ id: number | null; name: string; done: (open: boolean) => void } | null>(null);
   const [past, setPast] = useState<Row | null | undefined>(undefined);
   const [understood, setUnderstood] = useState("");
-  const [look, setLook] = useState<"list" | "tiles" | "columns">(() => (localStorage.getItem("look") as "list") ?? (localStorage.getItem("tiles") === "1" ? "tiles" : "list"));
-  const lookLike = (to: typeof look) => (localStorage.setItem("look", to), setLook(to));
+  const [look, setLook] = useState<"list" | "tiles" | "columns">(() => (["tiles", "columns"].includes(localStorage.getItem("layout") ?? "") ? (localStorage.getItem("layout") as "tiles") : "list"));
+  const lookLike = (to: typeof look) => (localStorage.setItem("layout", to), setLook(to));
   const bin = path === BIN;
   const tiles = look === "tiles";
   const columns = look === "columns" && !search && !bin;
@@ -405,6 +406,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     },
     space: () => openTool({ kind: "space", path }),
     duplicates: () => openTool({ kind: "duplicates", path }),
+    rules: () => openTool({ kind: "rules", path }),
     zip: () => makeZip(false),
     archive: () => {
       const at = menu;
@@ -468,9 +470,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
   // ---------------------------------------------------------------- keyboard
   const onKey = (e: KeyboardEvent) => {
     const typing = e.target instanceof HTMLInputElement;
-    const ctrl = e.ctrlKey && !e.altKey;
     const k = e.key;
-    const low = k.toLowerCase();
     const page = Math.max(1, Math.floor((scroller.current?.clientHeight ?? 0) / rowHeight) - (tiles ? 0 : 2)) * across;
     const does = (f: () => unknown) => {
       e.preventDefault();
@@ -487,28 +487,43 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       return;
     }
     if (peek && k === "Escape") return does(() => setPeek(false));
-    if (ctrl && low === "l") return does(() => setEditingPath(true));
-    if (ctrl && low === "f") return does(() => filterBox.current?.select());
-    if (k === "F5") return does(act.refresh);
-    if (e.altKey && k === "ArrowLeft") return does(() => go(tab, -1));
-    if (e.altKey && k === "ArrowRight") return does(() => go(tab, 1));
-    if (e.altKey && !ctrl && low === "p") return does(showAside);
-    if (e.altKey && k === "ArrowUp") return does(() => path && go(tab, parent(path)));
+    const what = commandOf(e);
+    // in a text box, keys without Ctrl or Alt belong to it
+    if (what && (!typing || e.ctrlKey || e.altKey || /^F\d/.test(k))) {
+      if (what === "address") return does(() => setEditingPath(true));
+      if (what === "search") return does(() => filterBox.current?.select());
+      if (what === "refresh") return does(act.refresh);
+      if (what === "back") return does(() => go(tab, -1));
+      if (what === "forward") return does(() => go(tab, 1));
+      if (what === "home") return does(() => go(tab, ""));
+      if (what === "up") return does(() => path && go(tab, parent(path)));
+      if (what === "details") return does(showAside);
+    }
     // on Home, typing starts a search
     if (!path && !typing && !e.ctrlKey && !e.altKey && !e.metaKey && k.length === 1 && k !== " ") return filterBox.current?.focus();
     if (typing || !path) return;
     const queue = (f: () => unknown) => does(() => (keys.current = keys.current.then(() => attempt(async () => f()))));
-    if (ctrl && e.shiftKey && low === "n") return does(act.newFolder);
-    if (ctrl && !e.shiftKey) {
-      if (low === "a") return queue(selectAll);
-      if (low === "c") return queue(() => void act.copy());
-      if (low === "x") return queue(() => void act.cut());
-      if (low === "v") return does(act.paste);
-      if (low === "d") return queue(() => void act.duplicate());
-    }
-    if (e.ctrlKey || e.altKey || e.metaKey) return;
     // a focused button keeps Enter and Space for itself
     if (e.target instanceof HTMLButtonElement && (k === "Enter" || k === " ")) return;
+    const does2: Partial<Record<Command, () => void>> = {
+      newFolder: () => does(act.newFolder),
+      selectAll: () => queue(selectAll),
+      copy: () => queue(() => void act.copy()),
+      cut: () => queue(() => void act.cut()),
+      paste: () => does(act.paste),
+      duplicate: () => queue(() => void act.duplicate()),
+      preview: () => queue(() => act.preview()),
+      open: () => queue(() => void act.open()),
+      rename: () => queue(() => void act.rename()),
+      recycle: () => queue(() => void act.recycle()),
+      list: () => does(() => lookLike("list")),
+      tiles: () => does(() => lookLike("tiles")),
+      columns: () => does(() => lookLike("columns")),
+      hidden: () => does(() => changeView({ showHidden: !now.current.spec.showHidden })),
+    };
+    const run = what && does2[what];
+    if (run) return run();
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
     const focused = () => (selection.current.focusId === null ? -1 : selection.current.focus);
     const extend = e.shiftKey;
     const to = (where: (at: number) => number) => queue(() => moveTo(where(focused()), extend));
@@ -521,15 +536,10 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       if (row?.dir) go(tab, fullPath(row));
     });
     if (columns && k === "ArrowLeft") return does(() => crumbs(path).length > 1 && go(tab, parent(path)));
-    if (k === " ") return queue(() => act.preview());
     if (k === "PageDown") return to((at) => at + page);
     if (k === "PageUp") return to((at) => at - page);
     if (k === "Home") return to(() => 0);
     if (k === "End") return to(() => now.current.status.count - 1);
-    if (k === "Enter") return queue(() => void act.open());
-    if (k === "Backspace") return does(() => go(tab, parent(path)));
-    if (k === "F2" && !e.shiftKey) return queue(() => void act.rename());
-    if (k === "Delete" && !e.shiftKey) return queue(() => void act.recycle());
     if (k === "Escape") return does(() => setSel((s) => ({ ...s, ids: new Set() })));
     if (k.length === 1 && k !== " ") {
       const t = typed.current;
@@ -687,15 +697,15 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
   return (
     <section className={`browser${other ? " half" : ""}${active ? " active" : ""}`} aria-hidden={!visible} onMouseDownCapture={focusPane}>
       <div className="toolbar">
-        <button className="icon" aria-label="Back" title="Back (Alt+Left)" disabled={!canBack} onClick={() => go(tab, -1)}><ArrowLeft size={17} /></button>
-        <button className="icon" aria-label="Forward" title="Forward (Alt+Right)" disabled={!canForward} onClick={() => go(tab, 1)}><ArrowRight size={17} /></button>
-        <button className="icon" aria-label="Up" title="Up (Alt+Up)" disabled={!path} onClick={() => go(tab, parent(path))}><ArrowUp size={17} /></button>
-        <button className="icon" aria-label="Refresh" title="Refresh (F5)" disabled={!path} onClick={act.refresh}><RotateCw size={15} /></button>
+        <button className="icon" aria-label="Back" title={withKey("Back", "back")} disabled={!canBack} onClick={() => go(tab, -1)}><ArrowLeft size={17} /></button>
+        <button className="icon" aria-label="Forward" title={withKey("Forward", "forward")} disabled={!canForward} onClick={() => go(tab, 1)}><ArrowRight size={17} /></button>
+        <button className="icon" aria-label="Up" title={withKey("Up", "up")} disabled={!path} onClick={() => go(tab, parent(path))}><ArrowUp size={17} /></button>
+        <button className="icon" aria-label="Refresh" title={withKey("Refresh", "refresh")} disabled={!path} onClick={act.refresh}><RotateCw size={15} /></button>
         <AddressBar path={path} editing={editingPath} setEditing={setEditingPath} go={(p) => go(tab, p)} submit={submitAddress} />
         {path && searchBox}
         {path && (
           <>
-            <button className="icon" aria-label="New folder" disabled={!!search || fixed || bin} title="New folder (Ctrl+Shift+N)" onClick={act.newFolder}><FolderPlus size={17} /></button>
+            <button className="icon" aria-label="New folder" disabled={!!search || fixed || bin} title={withKey("New folder", "newFolder")} onClick={act.newFolder}><FolderPlus size={17} /></button>
             <button className="icon" aria-label="Show hidden items" aria-pressed={spec.showHidden} title={spec.showHidden ? "Hide hidden items" : "Show hidden items"} onClick={() => changeView({ showHidden: !spec.showHidden })}>
               {spec.showHidden ? <Eye size={17} /> : <EyeOff size={17} />}
             </button>
@@ -709,11 +719,11 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
             </button>
             <button className="icon" aria-label="Show in columns" aria-pressed={look === "columns"} title={look === "columns" ? "Show as a list" : "Show in columns"} onClick={() => lookLike(look === "columns" ? "list" : "columns")}><Columns3 size={17} /></button>
             <button className="icon" aria-label="Group" aria-pressed={grouped} title="Group the items" onClick={(e) => act.group(e.currentTarget.getBoundingClientRect().left, e.currentTarget.getBoundingClientRect().bottom + 4)}><Rows3 size={17} /></button>
-            <button className="icon" aria-label="Details" aria-pressed={aside} title={aside ? "Hide details (Alt+P)" : "Show details (Alt+P)"} onClick={showAside}><Info size={17} /></button>
+            <button className="icon" aria-label="Details" aria-pressed={aside} title={withKey(aside ? "Hide details" : "Show details", "details")} onClick={showAside}><Info size={17} /></button>
           </>
         )}
-        {other && <button className="icon" aria-label="Compare the panes" aria-pressed={comparing} title={comparing ? "Stop comparing (Shift+F2)" : "Compare the two folders (Shift+F2)"} onClick={compare}><GitCompareArrows size={17} /></button>}
-        <button className="icon" aria-label="Two panes" aria-pressed={!!other} title={other ? "Close the other pane (Ctrl+\\)" : "Two panes side by side (Ctrl+\\)"} onClick={split}><Columns2 size={17} /></button>
+        {other && <button className="icon" aria-label="Compare the panes" aria-pressed={comparing} title={withKey(comparing ? "Stop comparing" : "Compare the two folders", "compare")} onClick={compare}><GitCompareArrows size={17} /></button>}
+        <button className="icon" aria-label="Two panes" aria-pressed={!!other} title={withKey(other ? "Close the other pane" : "Two panes side by side", "panes")} onClick={split}><Columns2 size={17} /></button>
       </div>
 
       {!path ? (
@@ -907,7 +917,7 @@ function AddressBar({ path, editing, setEditing, go, submit }: { path: string; e
       />
     );
   return (
-    <div className="address" ref={box} onClick={(e) => e.target === e.currentTarget && setEditing(true)} title={path ? "Click the empty part to type a folder name or path (Ctrl+L)" : undefined}>
+    <div className="address" ref={box} onClick={(e) => e.target === e.currentTarget && setEditing(true)} title={path ? "Click the empty part to type a folder name or path" : undefined}>
       <button onClick={() => go("")}>Home</button>
       {base &&
         crumbs(base).map((c) => (
@@ -956,56 +966,57 @@ function RenameBox({ row, done }: { row: Row; done: (name: string | null) => voi
   );
 }
 
-type Actions = Record<"open" | "copy" | "cut" | "paste" | "recycle" | "rename" | "newFolder" | "refresh" | "windowsMenu" | "location" | "copyOver" | "moveOver" | "preview" | "versions" | "deleted" | "favourite" | "space" | "duplicates" | "zip" | "unzip" | "duplicate" | "convert" | "archive" | "restore" | "erase", () => unknown> & { group: (x: number, y: number) => unknown; tag: (colour: string | null) => unknown };
+type Actions = Record<"open" | "copy" | "cut" | "paste" | "recycle" | "rename" | "newFolder" | "refresh" | "windowsMenu" | "location" | "copyOver" | "moveOver" | "preview" | "versions" | "deleted" | "favourite" | "space" | "duplicates" | "zip" | "unzip" | "duplicate" | "convert" | "archive" | "restore" | "erase" | "rules", () => unknown> & { group: (x: number, y: number) => unknown; tag: (colour: string | null) => unknown };
 
 function Menu({ at, bin, packed, far, fixed, otherAway, starred, searching, other, close, act, many, openTab }: { bin: boolean; packed: boolean; far: boolean; fixed: boolean; otherAway: boolean; starred: boolean; searching: boolean; other: string; at: { x: number; y: number; row: Row | null }; close: () => void; act: Actions; many: boolean; openTab: () => void }) {
   const list = useMemo<Item[]>(() => {
     const star: [string, string, () => unknown] = [starred ? "Remove from favourites" : "Add to favourites", "", act.favourite];
     if (bin)
       return at.row
-        ? [["Restore", "", act.restore], ...(many ? [] : [["Preview", "Space", act.preview] as [string, string, () => unknown]]), null, ["Delete for good…", "Delete", act.erase]]
-        : [["Group…", "", () => act.group(at.x, at.y)], ["Refresh", "F5", act.refresh]];
-    if (!at.row && searching) return [["Refresh", "F5", act.refresh]];
+        ? [["Restore", "", act.restore], ...(many ? [] : [["Preview", keyOf("preview"), act.preview] as [string, string, () => unknown]]), null, ["Delete for good…", keyOf("recycle"), act.erase]]
+        : [["Group…", "", () => act.group(at.x, at.y)], ["Refresh", keyOf("refresh"), act.refresh]];
+    if (!at.row && searching) return [["Refresh", keyOf("refresh"), act.refresh]];
     if ((packed || far) && at.row)
       return [
-        ...(many ? [] : [["Open", "Enter", act.open] as [string, string, () => unknown]]),
-        ...(at.row.dir || many ? [] : [["Preview", "Space", act.preview] as [string, string, () => unknown]]),
+        ...(many ? [] : [["Open", keyOf("open"), act.open] as [string, string, () => unknown]]),
+        ...(at.row.dir || many ? [] : [["Preview", keyOf("preview"), act.preview] as [string, string, () => unknown]]),
         ...(at.row.folder && !many ? [["Open file location", "", act.location] as [string, string, () => unknown]] : []),
-        ["Copy", "Ctrl+C", act.copy],
+        ["Copy", keyOf("copy"), act.copy],
         ...(other ? [[`Copy to ${other}`, "Other pane", act.copyOver] as [string, string, () => unknown]] : []),
-        ...(fixed || searching ? [] : [null, ...(many ? [] : [["Rename", "F2", act.rename] as [string, string, () => unknown]]), [far ? "Delete for good…" : "Delete from the archive", "Delete", act.recycle] as [string, string, () => unknown]]),
+        ...(fixed || searching ? [] : [null, ...(many ? [] : [["Rename", keyOf("rename"), act.rename] as [string, string, () => unknown]]), [far ? "Delete for good…" : "Delete from the archive", keyOf("recycle"), act.recycle] as [string, string, () => unknown]]),
       ];
     if (packed || far)
       return [
-        ...(fixed ? [] : [["Paste", "Ctrl+V", act.paste] as [string, string, () => unknown], ["New folder", "Ctrl+Shift+N", act.newFolder] as [string, string, () => unknown], null]),
+        ...(fixed ? [] : [["Paste", keyOf("paste"), act.paste] as [string, string, () => unknown], ["New folder", keyOf("newFolder"), act.newFolder] as [string, string, () => unknown], null]),
         ...(packed ? [["Unpack all", "", act.unzip] as [string, string, () => unknown]] : []),
-        ["Refresh", "F5", act.refresh],
+        ["Refresh", keyOf("refresh"), act.refresh],
         ...(far ? [star] : []),
       ];
     if (!at.row)
       return [
-        ["Paste", "Ctrl+V", act.paste],
+        ["Paste", keyOf("paste"), act.paste],
         null,
-        ["New folder", "Ctrl+Shift+N", act.newFolder],
-        ["Refresh", "F5", act.refresh],
+        ["New folder", keyOf("newFolder"), act.newFolder],
+        ["Refresh", keyOf("refresh"), act.refresh],
         ["Group…", "", () => act.group(at.x, at.y)],
         null,
         star,
         ["Deleted files…", "", act.deleted],
         ["What takes up space here…", "", act.space],
         ["Find duplicates here…", "", act.duplicates],
+        ["Rules for this folder…", "", act.rules],
       ];
     return [
-      ...(many ? [] : [["Open", "Enter", act.open] as [string, string, () => unknown], ["Preview", "Space", act.preview] as [string, string, () => unknown]]),
+      ...(many ? [] : [["Open", keyOf("open"), act.open] as [string, string, () => unknown], ["Preview", keyOf("preview"), act.preview] as [string, string, () => unknown]]),
       ...(at.row.dir && !many ? [["Open in new tab", "Middle click", openTab] as [string, string, () => unknown]] : []),
       ...(at.row.folder && !many ? [["Open file location", "", act.location] as [string, string, () => unknown]] : []),
       ...(many ? [] : [null]),
-      ["Cut", "Ctrl+X", act.cut],
-      ["Copy", "Ctrl+C", act.copy],
-      ...(searching ? [] : [["Make a copy here", "Ctrl+D", act.duplicate] as [string, string, () => unknown]]),
+      ["Cut", keyOf("cut"), act.cut],
+      ["Copy", keyOf("copy"), act.copy],
+      ...(searching ? [] : [["Make a copy here", keyOf("duplicate"), act.duplicate] as [string, string, () => unknown]]),
       ...(other ? ([[`Copy to ${other}`, "Other pane", act.copyOver], ...(otherAway ? [] : [[`Move to ${other}`, "Other pane", act.moveOver]])] as [string, string, () => unknown][]) : []),
-      [many ? "Rename these…" : "Rename", "F2", act.rename],
-      ["Move to Recycle Bin", "Delete", act.recycle],
+      [many ? "Rename these…" : "Rename", keyOf("rename"), act.rename],
+      ["Move to Recycle Bin", keyOf("recycle"), act.recycle],
       null,
       ...(at.row.dir && !many ? [star] : []),
       ...(!many && isArchive(at.row.name) && !at.row.dir ? [["Unpack here", "", act.unzip] as [string, string, () => unknown]] : [["Make a zip file", "", act.zip], ["Make another archive…", "", act.archive]] as [string, string, () => unknown][]),

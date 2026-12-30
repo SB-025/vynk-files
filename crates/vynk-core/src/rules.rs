@@ -20,6 +20,7 @@ use crate::undo::{Kind, Report, put_back};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "what", content = "value", rename_all = "lowercase")]
 pub enum When {
+    Any,
     /// Part of the name, in any letters.
     Name(String),
     /// Endings, with commas or spaces between them.
@@ -114,6 +115,7 @@ impl FolderRule {
             Then::Move { sub, .. } => sub_of(sub, &sample()).err(),
             Then::Rename { name } if !name.contains("{name}") => says("The new name needs {name} in it, or all files would be called the same."),
             Then::Rename { name } => bad_name(&fill(name, &sample())).map(str::to_string),
+            Then::Recycle if self.when.iter().all(|w| *w == When::Any) => says("A rule can't recycle every file. Say which ones."),
             Then::Recycle => None,
         }
     }
@@ -121,6 +123,7 @@ impl FolderRule {
     fn fits(&self, e: &Entry, now: i64) -> bool {
         let days = |n: f64| (n * 86_400_000.0) as i64;
         self.when.iter().all(|w| match w {
+            When::Any => true,
             When::Name(t) => e.name.to_lowercase().contains(&t.trim().to_lowercase()),
             When::Ending(t) => t.split([',', ' ', ';']).map(|x| x.trim().trim_start_matches(['*', '.']).to_lowercase()).any(|x| !x.is_empty() && e.name.to_lowercase().ends_with(&format!(".{x}"))),
             When::Kind(k) => KINDS[kind(&ending(&e.name))] == k,
@@ -451,7 +454,7 @@ mod tests {
         let bad = |f: &str, when: Vec<When>, then: Then| rule(Path::new(f), when, then).problem().is_some();
         let pdf = || vec![When::Ending("pdf".into())];
         assert!(bad("C:\\", pdf(), Then::Recycle) && bad("C:\\Windows\\System32", pdf(), Then::Recycle) && bad("Downloads", pdf(), Then::Recycle));
-        assert!(bad("C:\\a", vec![], Then::Recycle) && bad("C:\\a", vec![When::Name(" ".into())], Then::Recycle));
+        assert!(bad("C:\\a", vec![], Then::Recycle) && bad("C:\\a", vec![When::Any], Then::Recycle) && bad("C:\\a", vec![When::Name(" ".into())], Then::Recycle));
         for sub in ["..\\x", "a:b", "con"] {
             assert!(bad("C:\\a", pdf(), Then::Move { to: d.path().into(), sub: sub.into() }), "{sub}");
         }

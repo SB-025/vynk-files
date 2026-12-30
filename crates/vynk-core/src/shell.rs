@@ -144,6 +144,23 @@ fn items(paths: &[PathBuf]) -> Result<IShellItemArray, OpError> {
     Ok(unsafe { SHCreateShellItemArrayFromIDLists(&ids.0)? })
 }
 
+/// Windows' window for choosing a folder. None when it was closed.
+pub fn pick_folder(window: isize) -> Result<Option<PathBuf>, OpError> {
+    use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+    crate::ops::on_shell_thread(|| unsafe {
+        let d: IFileOpenDialog = windows::Win32::System::Com::CoCreateInstance(&FileOpenDialog, None, windows::Win32::System::Com::CLSCTX_INPROC_SERVER)?;
+        d.SetOptions(d.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+        match d.Show(Some(HWND(window as *mut _))) {
+            Err(e) if e.code() == windows::Win32::Foundation::ERROR_CANCELLED.to_hresult() => return Ok(None),
+            r => r?,
+        }
+        let name = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let path = PathBuf::from(name.to_hstring().to_os_string());
+        windows::Win32::System::Com::CoTaskMemFree(Some(name.0.cast()));
+        Ok(Some(path))
+    })
+}
+
 /// Shows Windows' menu for `paths` (all in one folder) at the mouse pointer and runs what is chosen.
 pub fn show_menu(paths: Vec<PathBuf>, window: isize) -> Result<(), OpError> {
     call(move |owner| unsafe {

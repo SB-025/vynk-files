@@ -17,6 +17,7 @@ pub mod iso;
 mod kinds;
 pub mod library;
 pub mod listing;
+pub mod nearby;
 pub mod ops;
 pub mod packed;
 pub mod paths;

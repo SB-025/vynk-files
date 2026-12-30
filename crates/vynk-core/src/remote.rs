@@ -166,14 +166,14 @@ fn fetch_helper(to: &Path, progress: Progress) -> Res<()> {
     Ok(std::fs::rename(part, to)?)
 }
 
-fn random() -> Res<String> {
+pub(crate) fn random() -> Res<String> {
     let mut b = [0u8; 24];
     unsafe { BCryptGenRandom(None, &mut b, BCRYPT_USE_SYSTEM_PREFERRED_RNG).ok()? };
     Ok(b.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Protected so that only this Windows user can read it, or back.
-fn sealed(data: &[u8], open: bool) -> Res<Vec<u8>> {
+pub(crate) fn sealed(data: &[u8], open: bool) -> Res<Vec<u8>> {
     let from = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr().cast_mut() };
     let mut to = CRYPT_INTEGER_BLOB::default();
     unsafe {

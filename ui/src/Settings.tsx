@@ -8,7 +8,7 @@ import { applyMotion, applyTheme, savedMotion, savedTheme, type Theme } from "./
 
 const doing = { "": "", looking: "Looking through your folders…", reading: "Reading files", learning: "Learning what files are about" };
 
-export default function Settings({ close, say }: { close: () => void; say: Say }) {
+export default function Settings({ close, say, openKeys }: { close: () => void; say: Say; openKeys: () => void }) {
   const [lib, setLib] = useState<Library | null>(null);
   const [theme, setTheme] = useState(savedTheme);
   const [motion, setMotion] = useState(savedMotion);
@@ -60,6 +60,11 @@ export default function Settings({ close, say }: { close: () => void; say: Say }
           <input type="checkbox" checked={takes} onChange={(e) => void api.takesOver(e.target.checked).then(setTakes, say)} />
           <p>Folders on the desktop and Windows key + E open here instead of in File Explorer. Turn it off at any time to go back.</p>
         </label>
+        <div className="switch">
+          <b>Keyboard shortcuts</b>
+          <button className="plain" onClick={openKeys}>Change…</button>
+          <p>See all of them, and choose your own keys.</p>
+        </div>
         <p>The two features below look after Desktop, Documents, Downloads, Pictures, Music and Videos. What they store stays on this PC.</p>
         <label className="switch">
           <b>Smart search</b>
