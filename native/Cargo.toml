@@ -1,0 +1,9 @@
+[package]
+name = "vynk-native"
+version.workspace = true
+edition.workspace = true
+description = "VynK Files with a window of its own, without a browser engine"
+
+[dependencies]
+gpui-kit = "1.2"
+vynk-core = { path = "../crates/vynk-core" }
