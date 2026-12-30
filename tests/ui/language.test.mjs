@@ -35,7 +35,7 @@ run("language", 9367, (h) => {
   await p.keyboard.press("Escape");
 
   // nothing may be wider than its place in any language
-  for (const l of ["fr", "es", "pt", "it", "ru", "hi", "zh", "ja", "ar"]) {
+  for (const l of ["fr", "es", "es-419", "pt", "pt-PT", "it", "ru", "hi", "zh", "zh-Hant", "ja", "ar"]) {
     await speak(l);
     const cut = await p.evaluate(() => {
       const out = [...document.querySelectorAll(".sidebar .side span, .toolbar button, .heads button, footer span")].filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline").map((e) => e.textContent);

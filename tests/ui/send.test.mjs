@@ -15,7 +15,7 @@ run("send", 9365, (h) => {
   for (const f of ["Desktop", "Documents", "Downloads"]) fs.mkdirSync(path.join(other, f), { recursive: true });
   fs.writeFileSync(path.join(other, "Downloads", "big.bin"), "was here");
   const exe = process.env.VYNK_EXE ?? path.resolve("target/fast/vynk-files.exe");
-  const app = spawn(exe, [], { env: { ...process.env, VYNK_HOME: other, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`, WEBVIEW2_USER_DATA_FOLDER: path.join(path.dirname(home), "profile2") } });
+  const app = spawn(exe, [], { env: { ...process.env, VYNK_HOME: other, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--lang=en-GB --remote-debugging-port=${PORT}`, WEBVIEW2_USER_DATA_FOLDER: path.join(path.dirname(home), "profile2") } });
   let browser;
   try {
     await until(() => fetch(`http://127.0.0.1:${PORT}/json`).then((r) => r.json()).then((l) => l.some((t) => t.title === "VynK Files"), () => false), 15000);

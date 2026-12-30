@@ -19,7 +19,7 @@ export async function run(name, port, prepare, body, args = () => []) {
     console.log(`[${name}] ${good ? "ok  " : "FAIL"} ${what} ${more}`);
     if (!good) bad++;
   };
-  const env = { ...process.env, ...more, VYNK_HOME: home, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, WEBVIEW2_USER_DATA_FOLDER: path.join(dir, "profile") };
+  const env = { ...process.env, ...more, VYNK_HOME: home, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--lang=en-GB --remote-debugging-port=${port}`, WEBVIEW2_USER_DATA_FOLDER: path.join(dir, "profile") };
   const app = spawn(exe, args(home), { env });
   try {
     for (let i = 0; i < 150; i++) {
