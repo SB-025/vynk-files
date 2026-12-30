@@ -157,7 +157,7 @@ impl Render for Files {
                             .child(self.path.to_string_lossy().into_owned()),
                     )
                     .child(list)
-                    .child(div().h(px(28.)).px_3().flex().items_center().text_color(rgb(SOFT)).child(if self.loading { format!("Reading… {}", self.count) } else { format!("{} items", self.count) })),
+                    .child(div().h(px(28.)).px_3().flex().items_center().text_color(rgb(SOFT)).child(if let Some(e) = self.session.status().error { e } else if self.loading { format!("Reading… {}", self.count) } else { format!("{} items", self.count) })),
             )
     }
 }
