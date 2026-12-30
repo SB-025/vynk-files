@@ -26,6 +26,14 @@ export function ext(name: string): string {
 /** Files that open like folders. */
 export const isArchive = (name: string) => /.\.(zip|7z|rar|tar|tgz|tzst|tar\.(gz|zst))$/i.test(name);
 
+const convertible: [RegExp, [string, string][]][] = [
+  [/\.(png|jpe?g|jfif|gif|webp|bmp|tiff?|heic|heif|avif|ico|cr2|nef|arw|dng)$/i, [["jpg", "JPG picture"], ["png", "PNG picture"], ["tiff", "TIFF picture"]]],
+  [/\.(mp3|wav|flac|m4a|aac|wma)$/i, [["mp3", "MP3 sound"], ["m4a", "M4A sound"], ["wav", "WAV sound"]]],
+  [/\.(mp4|mov|mkv|avi|wmv|m4v|webm|3gp)$/i, [["mp4", "MP4 film"], ["mp3", "MP3, only the sound"]]],
+];
+/** What a file can be made into: ending and name. */
+export const formsFor = (name: string) => (convertible.find(([e]) => e.test(name))?.[1] ?? []).filter(([to]) => !name.toLowerCase().endsWith(`.${to}`));
+
 /** Folders from the top down, each with its full path. */
 export function crumbs(path: string): { name: string; path: string }[] {
   const share = path.startsWith("\\\\");

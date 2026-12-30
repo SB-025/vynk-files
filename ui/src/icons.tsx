@@ -1,4 +1,5 @@
 import {
+  Cloud,
   AppWindow, Archive, Disc, Download, File, FileCode, FileSpreadsheet, FileText, Film, Folder, HardDrive, Image, type LucideIcon, Monitor, Music, Network, Presentation, Usb,
 } from "lucide-react";
 import { memo } from "react";
@@ -25,7 +26,7 @@ export const FileIcon = memo(({ name, dir, size = 18 }: { name: string; dir: boo
 });
 
 const places: Record<string, LucideIcon> = {
-  desktop: Monitor, documents: FileText, downloads: Download, pictures: Image, music: Music, videos: Film, disk: HardDrive, usb: Usb, network: Network, cd: Disc,
+  desktop: Monitor, documents: FileText, downloads: Download, pictures: Image, music: Music, videos: Film, disk: HardDrive, usb: Usb, network: Network, cd: Disc, cloud: Cloud,
 };
 export const PlaceIcon = ({ kind, size = 17 }: { kind: string; size?: number }) => {
   const Icon = places[kind] ?? Folder;

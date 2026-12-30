@@ -11,4 +11,5 @@ tauri-build = { version = "2", features = [] }
 parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
 vynk-core = { path = "../crates/vynk-core" }

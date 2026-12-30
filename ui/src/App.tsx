@@ -74,7 +74,7 @@ export default function App() {
   const closed = useRef<Kept[]>([]);
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tab: Tab } | null>(null);
   const dragged = useRef<number | null>(null);
-  const [home, setHome] = useState<HomeInfo>({ places: [], drives: [] });
+  const [home, setHome] = useState<HomeInfo>({ places: [], drives: [], clouds: [] });
   const [toast, setToast] = useState<{ text: string; undo?: boolean } | null>(null);
   const toastTimer = useRef(0);
   const [settings, setSettings] = useState(false);
@@ -139,6 +139,12 @@ export default function App() {
     const t = newTab(path);
     setState((s) => ({ tabs: [...s.tabs, t], active: t.id }));
   }, []);
+  // folders that Windows wants opened, now or while running
+  useEffect(() => {
+    api.startedWith().then((p) => p && openTab(p), say);
+    const off = listen<string>("open-folder", (e) => openTab(e.payload));
+    return () => void off.then((f) => f());
+  }, [openTab, say]);
   const closeTab = useCallback(
     (tab: Tab) => {
       closed.current.push(keep(tab));
@@ -296,6 +302,8 @@ export default function App() {
         {home.places.map((p) => side(p.path, p.name, <PlaceIcon kind={p.kind} />))}
         <h2>Drives</h2>
         {home.drives.map((d) => side(d.path, d.name, <PlaceIcon kind={d.kind} />))}
+        {home.clouds.length > 0 && <h2>Cloud</h2>}
+        {home.clouds.map((c) => side(c.path, c.name, <PlaceIcon kind={c.kind} />))}
         {smart.length > 0 && <h2>Smart folders</h2>}
         {smart.map((f) => (
           <div key={f.path} className="smart">

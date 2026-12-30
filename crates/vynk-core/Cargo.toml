@@ -24,8 +24,10 @@ rayon = "1"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 windows-core = "0.62"
+windows-future = "0.3.2"
+windows-registry = "0.6"
 windows = { version = "0.62", features = [
-  "Data_Pdf", "Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage", "Storage_Streams",
+  "Data_Pdf", "Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_MediaProperties", "Media_Ocr", "Media_Transcoding", "Storage", "Storage_Streams",
   "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_IO",
   "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader",
   "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_SystemServices", "Win32_System_Threading",

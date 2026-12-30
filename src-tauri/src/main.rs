@@ -27,7 +27,7 @@ use vynk_core::view::ViewSpec;
 use vynk_core::renames::{self, Plan, Rule};
 use vynk_core::details::Details;
 use vynk_core::disk::Block;
-use vynk_core::{details, packed, tags, clipboard, paths, places, preview, shell};
+use vynk_core::{convert as convert_file, details, packed, takeover, tags, clipboard, paths, places, preview, shell};
 
 #[derive(Default)]
 struct Tabs(Mutex<HashMap<u32, Arc<Session>>>);
@@ -273,11 +273,12 @@ async fn find_prefix(tabs: State<'_, Tabs>, tab: u32, text: String, from: usize)
 struct Home {
     places: Vec<Place>,
     drives: Vec<Drive>,
+    clouds: Vec<Place>,
 }
 
 #[tauri::command]
 async fn home() -> Res<Home> {
-    blocking(|| Home { places: places::places(), drives: places::drives() }).await
+    blocking(|| Home { places: places::places(), drives: places::drives(), clouds: places::clouds() }).await
 }
 
 /// Every file the Home page has shown, so that it can only ask for those. A number stays with its file.
@@ -478,6 +479,74 @@ async fn paste(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab
         r
     })
     .await?
+}
+
+/// Makes a file of another kind out of each item. Returns how many were made; what went wrong is an error, with those before it kept.
+#[tauri::command]
+async fn convert(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, to: String, id: u32) -> Res<Option<usize>> {
+    let s = tabs.get(tab)?;
+    let items = chosen(&s, &ids)?;
+    let handle = app.clone();
+    job(app, id, move |step| {
+        let _busy = Busy::new();
+        let (mut made, all) = (Vec::new(), items.len() as u64);
+        let mut wrong = None;
+        for (i, item) in items.iter().enumerate() {
+            // each file is a hundredth part done after another
+            match convert_file::convert(item, &to, &mut |at, of| step(i as u64 * 100 + at * 100 / of.max(1), all * 100)) {
+                Ok(p) => made.push((p.clone(), p)),
+                Err(e) => {
+                    wrong = Some(e);
+                    break;
+                }
+            }
+            if !step((i as u64 + 1) * 100, all * 100) {
+                wrong = Some(ZipError::Cancelled);
+                break;
+            }
+        }
+        let n = made.len();
+        handle.state::<History>().add(Kind::Made, made);
+        s.refresh();
+        match wrong {
+            None => Ok(Some(n)),
+            Some(ZipError::Cancelled) => Ok(None),
+            Some(e) => Err(e.to_string()),
+        }
+    })
+    .await?
+}
+
+/// Whether folders open in VynK Files instead of File Explorer, and with `on`, changes it.
+#[tauri::command]
+async fn takes_over(on: Option<bool>) -> Res<bool> {
+    blocking(move || {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        if let Some(on) = on {
+            // a program that is only tried out would leave folders that don't open
+            if on && (cfg!(debug_assertions) || places::practice().is_some() || !exe.with_file_name("uninstall.exe").is_file()) {
+                return Err("This works only once VynK Files is installed with its installer.".into());
+            }
+            takeover::set(&exe, on)?;
+        }
+        Ok(takeover::on(&exe))
+    })
+    .await?
+}
+
+/// The folder the program was started with. Asked for once.
+struct Start(Mutex<Option<String>>);
+
+#[tauri::command]
+fn started_with(start: State<'_, Start>) -> Option<String> {
+    start.0.lock().take()
+}
+
+/// What Windows hands over when a folder is to be opened: a folder, or a file to show.
+fn asked_for(args: impl IntoIterator<Item = String>) -> Option<String> {
+    let path = paths::parse(&args.into_iter().nth(1)?)?;
+    let folder = path.is_dir() || packed::split(&path).is_some();
+    Some(if folder { path } else { path.parent()?.into() }.to_string_lossy().into_owned())
 }
 
 /// Makes a copy of each item beside it.
@@ -930,7 +999,18 @@ fn main() {
     if args.next().is_some_and(|a| a == "--helper") {
         return vynk_core::brain::serve(&PathBuf::from(args.next().unwrap_or_default()));
     }
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // a second start only opens a tab in the first; when trying things out, each one is on its own
+    if places::practice().is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            let _ = app.emit("open-folder", asked_for(args).unwrap_or_default());
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }));
+    }
+    builder
         .setup(|app| {
             let dir = match places::practice() {
                 Some(p) => Ok(p.join("data")),
@@ -966,6 +1046,7 @@ fn main() {
             Ok(())
         })
         .manage(Tabs::default())
+        .manage(Start(Mutex::new(asked_for(std::env::args_os().map(|a| a.to_string_lossy().into_owned())))))
         .manage(History::default())
         .manage(Jobs::default())
         .manage(Found::default()).manage(Shown::default())
@@ -987,7 +1068,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_folder, search, stop, resolve, close_tab, refresh, set_view, rows, range, resync, locate, find_prefix, home, open_file, new_folder, rename, recycle, copy, paste,
             drop_files, windows_menu, drag_out, send_to, undo, preview_text, explain, library, set_library,
-            forget_versions, versions, bring_back, cancel, zip, duplicate, set_tag, compare, read_details, folder_size, view_map, fetch, unlock, read_space, view_space, view_types, recent, open_recent, quick, plan_names, rename_all, find_twins, recycle_twins, drop_found, quit
+            forget_versions, versions, bring_back, cancel, zip, convert, takes_over, started_with, duplicate, set_tag, compare, read_details, folder_size, view_map, fetch, unlock, read_space, view_space, view_types, recent, open_recent, quick, plan_names, rename_all, find_twins, recycle_twins, drop_found, quit
         ])
         .run(tauri::generate_context!())
         .expect("VynK Files could not start");

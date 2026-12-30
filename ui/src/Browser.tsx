@@ -5,7 +5,7 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Columns2, GitC
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Say, Tool, Work } from "./App";
 import { api, type Difference, type HomeInfo, type Outcome, type Row, type SortKey, type Status, type ViewSpec } from "./api";
-import { count, crumbs, ext, isArchive, items, join, parent, parseSearch, searchPath, size, title, when } from "./format";
+import { count, crumbs, ext, formsFor, isArchive, items, join, parent, parseSearch, searchPath, size, title, when } from "./format";
 import Home from "./Home";
 import Rename from "./Rename";
 import Details from "./Details";
@@ -327,7 +327,19 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       say(unpack ? `Unpacked into "${name}".` : `Made "${name}".`, true);
     });
   };
+  /** Kinds that everything chosen can be made into; asked for in a second menu. */
+  const [forms, setForms] = useState<{ x: number; y: number; ids: number[]; list: [string, string][] } | null>(null);
+  const convert = (ids: number[], to: string) =>
+    attempt(async () => {
+      const n = await work(`Converting ${ids.length === 1 ? (rowOf(ids[0])?.name ?? "") : items(ids.length)}`, (job) => api.convert(tab, ids, to, job));
+      say(n === null ? "Cancelled. What was finished is kept." : `Made ${n === 1 ? "a new file" : `${count(n)} new files`} beside the original${n === 1 ? "" : "s"}.`, n !== null);
+    });
   const act = {
+    convert: () => {
+      const ids = chosen();
+      const name = rowOf(ids[0])?.name;
+      if (name && menu) setForms({ x: menu.x, y: menu.y, ids, list: formsFor(name) });
+    },
     open: () => {
       const ids = chosen();
       const row = ids.length === 1 ? rowOf(ids[0]) : undefined;
@@ -419,6 +431,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       e.preventDefault();
       f();
     };
+    if (forms) return;
     if (menu) {
       if (k === "Escape") does(() => setMenu(null));
       return;
@@ -780,6 +793,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
         />
       )}
       {past !== undefined && <Versions tab={tab} row={past} close={() => setPast(undefined)} say={say} openSettings={openSettings} done={(name) => (pending.current = { name })} />}
+      {forms && <Popup at={forms} close={() => setForms(null)} list={forms.list.map(([to, name]) => [`Make a ${name}`, "", () => convert(forms.ids, to)])} />}
       {menu && <Menu at={menu} packed={!!packed} starred={favourites.includes(menu.row ? fullPath(menu.row) : path)} searching={!!search} other={other?.path ? title(other.path) : ""} close={() => setMenu(null)} act={act} many={sel.ids.size > 1} openTab={() => menu.row && openTab(fullPath(menu.row))} />}
     </section>
   );
@@ -866,7 +880,7 @@ function RenameBox({ row, done }: { row: Row; done: (name: string | null) => voi
   );
 }
 
-type Actions = Record<"open" | "copy" | "cut" | "paste" | "recycle" | "rename" | "newFolder" | "refresh" | "windowsMenu" | "location" | "copyOver" | "moveOver" | "preview" | "versions" | "deleted" | "favourite" | "space" | "duplicates" | "zip" | "unzip" | "duplicate", () => unknown> & { tag: (colour: string | null) => unknown };
+type Actions = Record<"open" | "copy" | "cut" | "paste" | "recycle" | "rename" | "newFolder" | "refresh" | "windowsMenu" | "location" | "copyOver" | "moveOver" | "preview" | "versions" | "deleted" | "favourite" | "space" | "duplicates" | "zip" | "unzip" | "duplicate" | "convert", () => unknown> & { tag: (colour: string | null) => unknown };
 
 function Menu({ at, packed, starred, searching, other, close, act, many, openTab }: { packed: boolean; starred: boolean; searching: boolean; other: string; at: { x: number; y: number; row: Row | null }; close: () => void; act: Actions; many: boolean; openTab: () => void }) {
   const list = useMemo<Item[]>(() => {
@@ -907,6 +921,7 @@ function Menu({ at, packed, starred, searching, other, close, act, many, openTab
       null,
       ...(at.row.dir && !many ? [star] : []),
       ...(!many && isArchive(at.row.name) && !at.row.dir ? [["Unpack here", "", act.unzip] as [string, string, () => unknown]] : [["Make a zip file", "", act.zip] as [string, string, () => unknown]]),
+      ...(!at.row.dir && formsFor(at.row.name).length ? [["Convert…", "", act.convert] as [string, string, () => unknown]] : []),
       ...(at.row.dir || many ? [] : [["Previous versions…", "", act.versions] as [string, string, () => unknown]]),
       null,
       ["More options…", "", act.windowsMenu],

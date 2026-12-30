@@ -14,6 +14,8 @@ export default function Settings({ close, say }: { close: () => void; say: Say }
   const [motion, setMotion] = useState(savedMotion);
   const [recent, setRecent] = useState(showsRecent);
   const [tabs, setTabs] = useState(keepsTabs);
+  const [takes, setTakes] = useState(false);
+  useEffect(() => void api.takesOver().then(setTakes, () => {}), []);
   const [asking, setAsking] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -52,6 +54,11 @@ export default function Settings({ close, say }: { close: () => void; say: Say }
           <b>Open the last tabs again</b>
           <input type="checkbox" checked={tabs} onChange={(e) => (setTabs(e.target.checked), setKeepsTabs(e.target.checked))} />
           <p>VynK Files starts with the tabs that were open when you closed it. Pinned tabs always come back.</p>
+        </label>
+        <label className="switch">
+          <b>Open folders with VynK Files</b>
+          <input type="checkbox" checked={takes} onChange={(e) => void api.takesOver(e.target.checked).then(setTakes, say)} />
+          <p>Folders on the desktop and Windows key + E open here instead of in File Explorer. Turn it off at any time to go back.</p>
         </label>
         <p>The two features below look after Desktop, Documents, Downloads, Pictures, Music and Videos. What they store stays on this PC.</p>
         <label className="switch">

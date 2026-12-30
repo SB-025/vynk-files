@@ -38,7 +38,7 @@ To try things without touching your own files, set `VYNK_HOME` to a folder that 
 ## What it does
 
 Tabs, two panes, previews (Space), picture view, undo (Ctrl+Z), redo (Ctrl+Y), instant search in names on the whole PC, renaming many items at once, colour tags, comparing two folders, a details panel, tabs that come back and can be pinned, pasting copied text or pictures as files, search in the text and
-meaning of documents, photos and scans, searches like "pdfs from last month", smart folders, previous versions, recent files in the search box, favourites, zip, 7z, rar and tar files that open like folders (with passwords; read only), making zip files,
+meaning of documents, photos and scans, searches like "pdfs from last month", smart folders, previous versions, recent files in the search box, favourites, zip, 7z, rar and tar files that open like folders (with passwords; read only), making zip files, converting pictures, sound and films, OneDrive, Dropbox and other cloud folders in the sidebar, opening folders instead of File Explorer (once installed),
 what takes up disk space (by folder, by file type and as a map), duplicate files, a black and orange look with animated headings (light too).
 The headings use the Outfit font (SIL Open Font License 1.1).
 

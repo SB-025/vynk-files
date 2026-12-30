@@ -43,6 +43,30 @@ pub fn places() -> Vec<Place> {
     .collect()
 }
 
+/// Folders that a cloud program on this PC keeps in step.
+pub fn clouds() -> Vec<Place> {
+    let place = |name: &str, path: PathBuf| Place { kind: "cloud", name: name.into(), path };
+    let mut all = Vec::new();
+    if let Some(p) = practice() {
+        all.push(place("OneDrive", p.join("OneDrive")));
+    } else {
+        for (var, name) in [("OneDriveConsumer", "OneDrive"), ("OneDriveCommercial", "OneDrive for work"), ("OneDrive", "OneDrive")] {
+            all.extend(std::env::var_os(var).map(|p| place(name, p.into())));
+        }
+        // Dropbox writes down where its folders are
+        let info = dirs::data_local_dir().and_then(|d| std::fs::read(d.join("Dropbox").join("info.json")).ok());
+        if let Some(serde_json::Value::Object(o)) = info.and_then(|b| serde_json::from_slice(&b).ok()) {
+            all.extend(o.values().filter_map(|v| Some(place("Dropbox", v.get("path")?.as_str()?.into()))));
+        }
+        if let Some(h) = dirs::home_dir() {
+            all.extend([("iCloud Drive", "iCloudDrive"), ("Google Drive", "Google Drive"), ("Google Drive", "My Drive")].map(|(n, f)| place(n, h.join(f))));
+        }
+    }
+    let mut seen: Vec<PathBuf> = Vec::new();
+    all.retain(|p| p.path.is_dir() && !seen.contains(&p.path) && { seen.push(p.path.clone()); true });
+    all
+}
+
 pub fn drives() -> Vec<Drive> {
     // without this an empty card reader makes Windows show "insert a disk"
     let _ = unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS, None) };
