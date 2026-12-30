@@ -9,6 +9,9 @@ export type Drive = Place & { free: number; total: number };
 export type HomeInfo = { places: Place[]; drives: Drive[] };
 export type Library = { settings: { smart: boolean; history: boolean }; doing: "" | "looking" | "reading" | "learning"; left: number; files: number; versions: number; stored: number; problem: string | null };
 export type Version = { id: number; name: string; size: number; modified: number; current: boolean };
+export type SpaceRow = { id: number; name: string; dir: boolean; size: number; files: number };
+export type SpaceView = { path: string; size: number; files: number; parent: number | null; rows: SpaceRow[]; rest: number };
+export type Twins = { size: number; files: { id: number; path: string; modified: number }[] };
 /** What a file operation did. `lost` items replaced something or were deleted for good. */
 export type Outcome = { done: boolean; undoable: number; lost: number };
 /** A row's position and id. */
@@ -46,6 +49,14 @@ export const api = {
   /** Without an id: the files that are gone from the open folder. */
   versions: (tab: number, id: number | null) => invoke<Version[]>("versions", { tab, id }),
   bringBack: (tab: number, version: number) => invoke<string>("bring_back", { tab, version }),
+  cancel: (id: number) => invoke<void>("cancel", { id }),
+  zip: (tab: number, ids: number[], unpack: boolean, id: number) => invoke<string | null>("zip", { tab, ids, unpack, id }),
+  readSpace: (path: string, id: number) => invoke<SpaceView | null>("read_space", { path, id }),
+  viewSpace: (node: number) => invoke<SpaceView | null>("view_space", { node }),
+  findTwins: (path: string, id: number) => invoke<Twins[] | null>("find_twins", { path, id }),
+  recycleTwins: (ids: number[]) => invoke<Outcome>("recycle_twins", { ids }),
+  dropFound: () => invoke<void>("drop_found"),
+  quit: () => invoke<void>("quit"),
   previewText: (tab: number, id: number) => invoke<{ text: string; more: boolean } | null>("preview_text", { tab, id }),
   dragOut: (tab: number, ids: number[]) => invoke<void>("drag_out", { tab, ids }),
 };

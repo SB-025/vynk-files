@@ -1,0 +1,50 @@
+import fs from "node:fs";
+import { run } from "./lib.mjs";
+
+run("files", Number(process.env.PORT ?? 9351), (h) => {
+  fs.mkdirSync(`${h}/Desktop/A/dir`, { recursive: true });
+  fs.mkdirSync(`${h}/Desktop/B`);
+  for (const f of ["one.txt", "two.txt", "three.txt", "dir/in.txt"]) fs.writeFileSync(`${h}/Desktop/A/${f}`, f);
+  fs.writeFileSync(`${h}/Desktop/A/page.html`, "<script>window.top.hacked=1</script>");
+}, async ({ p, home, ok, until, row, names, toast, open, menu, act }) => {
+  const d = `${home}\\Desktop`;
+  const has = (f) => fs.existsSync(`${d}\\${f}`);
+  await open(`${d}\\A`);
+  ok("sorted, folders first", (await names()).join() === "dir,one.txt,page.html,three.txt,two.txt", (await names()).join());
+  await row("one.txt").click();
+  await p.keyboard.press("Delete");
+  await until(async () => /Undo/.test(await toast()));
+  ok("delete", !has("A/one.txt"));
+  await p.locator(".toast .undo").click();
+  ok("undo a delete", await until(async () => has("A/one.txt") && (await row("one.txt").count()) === 1));
+  await row("two.txt").click();
+  await p.keyboard.press("F2");
+  await p.locator(".rename").fill("deux.txt");
+  await p.keyboard.press("Enter");
+  ok("rename", await until(async () => has("A/deux.txt") && (await row("deux.txt").count()) === 1));
+  await p.waitForTimeout(300);
+  await p.keyboard.press("Control+z");
+  ok("undo a rename", await until(() => has("A/two.txt") && !has("A/deux.txt")));
+  // the list has to show the old name again, or the click lands where another file moves to
+  await until(async () => (await row("two.txt").count()) === 1);
+  await row("one.txt").click();
+  await p.keyboard.press("Space");
+  ok("preview", await until(async () => (await p.locator(".sheet pre").innerText().catch(() => "")) === "one.txt"));
+  await p.keyboard.press("ArrowDown");
+  ok("web pages are shown as text, not run", (await until(async () => (await p.locator(".sheet pre").innerText().catch(() => "")).includes("<script>"))) && !(await p.evaluate(() => window.hacked)));
+  await p.keyboard.press("Escape");
+  await act.locator(".filter input").fill("tw");
+  ok("filter", await until(async () => (await names()).join() === "two.txt"));
+  await act.locator(".filter input").press("Escape");
+  await p.keyboard.press("Control+\\");
+  await until(async () => (await p.locator(".browser.half").count()) === 2);
+  await p.waitForTimeout(300);
+  await open(`${d}\\B`);
+  await p.keyboard.press("F6");
+  await until(async () => (await row("two.txt").count()) === 1);
+  await menu("two.txt", "Move to B");
+  ok("move to the other pane", await until(() => has("B/two.txt") && !has("A/two.txt")));
+  await until(async () => /Moved/.test(await toast()));
+  await p.keyboard.press("Control+z");
+  ok("undo a move", await until(() => has("A/two.txt") && !has("B/two.txt")));
+});

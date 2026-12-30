@@ -1,10 +1,13 @@
-import { Home as HomeIcon, Plus, Settings as Cog, Sparkles, X } from "lucide-react";
+import { ChartPie, Copy, Folder, Home as HomeIcon, Plus, Settings as Cog, Sparkles, X } from "lucide-react";
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type HomeInfo } from "./api";
 import Browser from "./Browser";
 import { parseSearch, searchPath, title } from "./format";
 import { PlaceIcon } from "./icons";
 import Settings from "./Settings";
+import { Duplicates, Space } from "./Tools";
+import { nextJob, useStep } from "./job";
 
 /** `history` holds folder paths; "" is Home. The engine knows a pane by its id. */
 type Pane = { id: number; history: string[]; at: number };
@@ -25,6 +28,20 @@ const savedSmart = (): Smart[] => {
   return ["PDFs this month", "Photos this month", "Files over 500 MB"].map((name) => ({ name, path: searchPath("", name.toLowerCase()) }));
 };
 
+/** Folders the user wants at hand. */
+const savedFavourites = (): string[] => {
+  try {
+    const list = JSON.parse(localStorage.getItem("favourites") ?? "");
+    if (Array.isArray(list)) return list;
+  } catch {
+    // none yet
+  }
+  return [];
+};
+export type Tool = { kind: "space" | "duplicates"; path: string };
+/** Shows long work with its progress and a way to stop it. */
+export type Work = <T>(label: string, f: (job: number) => Promise<T>) => Promise<T>;
+
 let nextId = 1;
 const newPane = (path = ""): Pane => ({ id: nextId++, history: [path], at: 0 });
 const newTab = (path = ""): Tab => ({ id: nextId++, panes: [newPane(path)], focus: 0 });
@@ -39,6 +56,30 @@ export default function App() {
   const [toast, setToast] = useState<{ text: string; undo?: boolean } | null>(null);
   const toastTimer = useRef(0);
   const [settings, setSettings] = useState(false);
+  const [tool, setTool] = useState<Tool | null>(null);
+  const [work, setWork] = useState<{ job: number; label: string }[]>([]);
+  const [closing, setClosing] = useState(false);
+  const runWork = useCallback<Work>(async (label, f) => {
+    const job = nextJob();
+    setWork((w) => [...w, { job, label }]);
+    try {
+      return await f(job);
+    } finally {
+      setWork((w) => w.filter((x) => x.job !== job));
+    }
+  }, []);
+  useEffect(() => {
+    const off = listen("still-busy", () => setClosing(true));
+    return () => void off.then((f) => f());
+  }, []);
+  const [favourites, setFavourites] = useState(savedFavourites);
+  const toggleFavourite = useCallback((path: string) => {
+    setFavourites((old) => {
+      const list = old.includes(path) ? old.filter((p) => p !== path) : [...old, path];
+      localStorage.setItem("favourites", JSON.stringify(list));
+      return list;
+    });
+  }, []);
   const [smart, setSmart] = useState(savedSmart);
   const keepSmart = useCallback((list: Smart[]) => {
     localStorage.setItem("smart", JSON.stringify(list));
@@ -103,7 +144,7 @@ export default function App() {
 
   const onKey = (e: KeyboardEvent) => {
     const k = e.key.toLowerCase();
-    if (settings) return;
+    if (settings || tool || closing) return;
     if (k === "f6" && here.panes[1]) {
       e.preventDefault();
       return change(active, (t) => ({ ...t, focus: 1 - t.focus }));
@@ -178,6 +219,15 @@ export default function App() {
       </div>
       <nav className="sidebar" aria-label="Places">
         {side("", "Home", <HomeIcon size={17} />)}
+        {favourites.length > 0 && <h2>Favourites</h2>}
+        {favourites.map((p) => (
+          <div key={p} className="smart">
+            {side(p, title(p), <Folder size={17} />)}
+            <button aria-label={`Remove ${title(p)} from favourites`} title="Remove from favourites. The folder isn't deleted." onClick={() => toggleFavourite(p)}>
+              <X size={14} />
+            </button>
+          </div>
+        ))}
         <h2>Folders</h2>
         {home.places.map((p) => side(p.path, p.name, <PlaceIcon kind={p.kind} />))}
         <h2>Drives</h2>
@@ -191,6 +241,15 @@ export default function App() {
             </button>
           </div>
         ))}
+        <h2>Tools</h2>
+        <button className="side" onClick={() => setTool({ kind: "space", path: home.drives[0]?.path ?? "" })}>
+          <ChartPie size={17} />
+          <span>Disk space</span>
+        </button>
+        <button className="side" onClick={() => setTool({ kind: "duplicates", path: "" })}>
+          <Copy size={17} />
+          <span>Duplicate files</span>
+        </button>
         <button className="side foot" onClick={() => setSettings(true)}>
           <Cog size={17} />
           <span>Settings</span>
@@ -204,7 +263,7 @@ export default function App() {
                 key={p.id}
                 tab={p.id}
                 visible={t.id === active}
-                active={t.id === active && i === t.focus && !settings}
+                active={t.id === active && i === t.focus && !settings && !tool && !closing}
                 other={t.panes[1 - i] ? { id: t.panes[1 - i].id, path: pathOf(t.panes[1 - i]) } : null}
                 path={pathOf(p)}
                 canBack={p.at > 0}
@@ -218,12 +277,35 @@ export default function App() {
                 isSaved={smart.some((f) => f.path === pathOf(p))}
                 saveSearch={(name) => keepSmart([...smart, { name, path: pathOf(p) }])}
                 openSettings={() => setSettings(true)}
+                favourites={favourites}
+                toggleFavourite={toggleFavourite}
+                openTool={setTool}
+                work={runWork}
               />
             ))}
           </div>
         ))}
       </main>
       {settings && <Settings close={() => setSettings(false)} say={say} />}
+      {tool?.kind === "space" && <Space path={tool.path} drives={home.drives} close={() => setTool(null)} say={say} go={(p) => (setTool(null), go(pane.id, p))} />}
+      {tool?.kind === "duplicates" && <Duplicates path={tool.path} close={() => setTool(null)} say={say} go={(p) => (setTool(null), go(pane.id, p))} />}
+      {closing && (
+        <div className="veil peek">
+          <div className="dialog" role="alertdialog" aria-label="Still working">
+            <h1>Still working on your files</h1>
+            <p>If VynK Files closes now, a copy or move stops halfway and files may be incomplete.</p>
+            <div className="end">
+              <button className="plain bad" onClick={() => void api.quit()}>Close anyway</button>
+              <button className="plain" autoFocus onClick={() => setClosing(false)}>Keep working</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {work.length > 0 && (
+        <div className="works">
+          {work.map((w) => <Progress key={w.job} {...w} />)}
+        </div>
+      )}
       {toast && (
         <div className="toast" role="alert">
           {toast.text}
@@ -233,6 +315,18 @@ export default function App() {
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+function Progress({ job, label }: { job: number; label: string }) {
+  const step = useStep(job);
+  const [stopping, setStopping] = useState(false);
+  return (
+    <div className="work" role="status">
+      <span>{stopping ? "Stopping…" : label}</span>
+      <progress max={step?.total || undefined} value={step?.total ? step.done : undefined} />
+      <button className="link" disabled={stopping} onClick={() => (setStopping(true), void api.cancel(job))}>Cancel</button>
     </div>
   );
 }

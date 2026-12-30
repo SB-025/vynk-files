@@ -3,14 +3,17 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use serde::Serialize;
 use tauri::http::{Request, Response, StatusCode};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
+use vynk_core::archive::{self, ZipError};
 use vynk_core::ask::Ask;
 use vynk_core::brain::Helper;
+use vynk_core::disk::{self, Space, SpaceView, Twins};
 use vynk_core::library::{Info, Library, Settings, Version};
 use vynk_core::ops::{self, OpError, Transfer, Ui};
 use vynk_core::places::{Drive, Place};
@@ -44,6 +47,21 @@ fn finish(history: &History, kind: Kind, (report, result): (Report, Result<(), O
         Ok(()) => Ok(Outcome { done: true, undoable, lost }),
         Err(OpError::Cancelled) => Ok(Outcome { done: false, undoable, lost }),
         Err(e) => Err(e.to_string()),
+    }
+}
+
+/// How many file operations are running. Closing the window would stop them halfway.
+static BUSY: AtomicUsize = AtomicUsize::new(0);
+struct Busy;
+impl Busy {
+    fn new() -> Self {
+        BUSY.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+impl Drop for Busy {
+    fn drop(&mut self) {
+        BUSY.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -216,6 +234,7 @@ async fn rename(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, ta
     let (s, ui) = (tabs.get(tab)?, Ui::Window(hwnd(&window)?));
     let path = chosen(&s, &[id])?.remove(0);
     blocking(move || {
+        let _busy = Busy::new();
         let r = finish(&app.state::<History>(), Kind::Rename, ops::rename(&path, &name, ui));
         if r.as_ref().is_ok_and(|o| o.undoable > 0) {
             s.renamed(id, &name);
@@ -231,6 +250,7 @@ async fn recycle(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, t
     let (s, ui) = (tabs.get(tab)?, Ui::Window(hwnd(&window)?));
     let items = chosen(&s, &ids)?;
     blocking(move || {
+        let _busy = Busy::new();
         let r = finish(&app.state::<History>(), Kind::Recycle, ops::recycle(&items, ui));
         s.refresh();
         r
@@ -249,6 +269,7 @@ async fn paste(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab
     let (s, owner) = (tabs.get(tab)?, hwnd(&window)?);
     let dest = open_dir(&s)?;
     blocking(move || {
+        let _busy = Busy::new();
         let Some((kind, items)) = clipboard::files(owner).map_err(|e| e.to_string())? else {
             return Err("There are no files on the clipboard.".into());
         };
@@ -274,6 +295,7 @@ async fn drop_files(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>
         None => open_dir(&s)?,
     };
     blocking(move || {
+        let _busy = Busy::new();
         let r = finish(&app.state::<History>(), kind_of(kind), ops::transfer(kind, &files, &dest, ui));
         s.refresh();
         r
@@ -292,6 +314,137 @@ async fn windows_menu(window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, id
 async fn drag_out(window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>) -> Res<()> {
     let (items, owner) = (chosen(&*tabs.get(tab)?, &ids)?, hwnd(&window)?);
     blocking(move || shell::drag(&items, owner)).await?.map_err(|e| e.to_string())
+}
+
+/// Long work that can be stopped, by the number the interface gave it.
+#[derive(Default)]
+struct Jobs(Mutex<HashMap<u32, Arc<AtomicBool>>>);
+
+#[derive(Clone, Serialize)]
+struct Step {
+    job: u32,
+    done: u64,
+    /// 0 when it is not known.
+    total: u64,
+}
+
+/// Runs `f` as a job. `f` gets a function that reports progress and answers whether to go on.
+async fn job<T: Send + 'static>(app: AppHandle, id: u32, f: impl FnOnce(&(dyn Fn(u64, u64) -> bool + Sync)) -> T + Send + 'static) -> Res<T> {
+    // it may have been cancelled before it got here
+    let stop = app.state::<Jobs>().0.lock().entry(id).or_default().clone();
+    let handle = app.clone();
+    let r = blocking(move || {
+        let last = Mutex::new(Instant::now());
+        f(&|done, total| {
+            // a few times a second is enough
+            if let Some(mut l) = last.try_lock()
+                && l.elapsed() > Duration::from_millis(120)
+            {
+                *l = Instant::now();
+                let _ = handle.emit("step", Step { job: id, done, total });
+            }
+            !stop.load(Ordering::Relaxed)
+        })
+    })
+    .await;
+    app.state::<Jobs>().0.lock().remove(&id);
+    r
+}
+
+#[tauri::command]
+fn cancel(jobs: State<'_, Jobs>, id: u32) {
+    jobs.0.lock().entry(id).or_default().store(true, Ordering::Relaxed);
+}
+
+/// Packs items into a new zip file, or with `unpack` a zip file into a new folder. Returns the new name; nothing when cancelled.
+#[tauri::command]
+async fn zip(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, unpack: bool, id: u32) -> Res<Option<String>> {
+    let s = tabs.get(tab)?;
+    let mut items = chosen(&s, &ids)?;
+    let handle = app.clone();
+    job(app, id, move |step| {
+        let _busy = Busy::new();
+        let mut step = |a, b| step(a, b);
+        let r = if unpack { archive::unpack(&items.remove(0), &mut step) } else { archive::pack(&items, &mut step) };
+        let r = match r {
+            Ok(made) => {
+                let name = made.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                handle.state::<History>().add(Kind::Made, vec![(made.clone(), made)]);
+                Ok(Some(name))
+            }
+            Err(ZipError::Cancelled) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        };
+        s.refresh();
+        r
+    })
+    .await?
+}
+
+/// What was found out for the open tool window. Only one is open at a time.
+#[derive(Default)]
+struct Found {
+    space: Mutex<Option<Space>>,
+    twins: Mutex<Vec<Twins>>,
+}
+
+/// Works out what fills a folder or drive. Nothing when cancelled.
+#[tauri::command]
+async fn read_space(app: AppHandle, path: String, id: u32) -> Res<Option<SpaceView>> {
+    let base = paths::parse(&path).ok_or("This folder can't be read.")?;
+    let handle = app.clone();
+    job(app, id, move |step| {
+        let space = Space::read(&base, &|n| step(n, 0))?;
+        let view = space.view(0);
+        *handle.state::<Found>().space.lock() = Some(space);
+        view
+    })
+    .await
+}
+
+#[tauri::command]
+fn view_space(found: State<'_, Found>, node: u32) -> Option<SpaceView> {
+    found.space.lock().as_ref()?.view(node)
+}
+
+/// Finds files that are there more than once, in a folder or, without one, in all of the user's own.
+#[tauri::command]
+async fn find_twins(app: AppHandle, path: String, id: u32) -> Res<Option<Vec<Twins>>> {
+    let roots = if path.is_empty() { places::places().into_iter().map(|p| p.path).collect() } else { vec![paths::parse(&path).ok_or("This folder can't be read.")?] };
+    let handle = app.clone();
+    job(app, id, move |step| {
+        let twins = disk::twins(&roots, &|n| step(n, 0))?;
+        *handle.state::<Found>().twins.lock() = twins.clone();
+        Some(twins)
+    })
+    .await
+}
+
+/// Moves the chosen copies to the Recycle Bin. At least one of each stays.
+#[tauri::command]
+async fn recycle_twins(app: AppHandle, window: WebviewWindow, ids: Vec<u32>) -> Res<Outcome> {
+    let ui = Ui::Window(hwnd(&window)?);
+    blocking(move || {
+        let _busy = Busy::new();
+        let items = disk::spare(&app.state::<Found>().twins.lock(), &ids)?;
+        let r = finish(&app.state::<History>(), Kind::Recycle, ops::recycle(&items, ui));
+        let all: Vec<Arc<Session>> = app.state::<Tabs>().0.lock().values().cloned().collect();
+        all.iter().for_each(|s| s.refresh());
+        r
+    })
+    .await?
+}
+
+/// Lets go of what the tool window needed.
+#[tauri::command]
+fn drop_found(found: State<'_, Found>) {
+    *found.space.lock() = None;
+    found.twins.lock().clear();
+}
+
+#[tauri::command]
+fn quit() {
+    std::process::exit(0);
 }
 
 /// The library, or why it could not be opened. Everything else works without it.
@@ -342,6 +495,7 @@ async fn versions(shelf: State<'_, Shelf>, tabs: State<'_, Tabs>, tab: u32, id: 
 async fn bring_back(shelf: State<'_, Shelf>, tabs: State<'_, Tabs>, tab: u32, version: i64) -> Res<String> {
     let (l, s) = (shelf.0.clone()?, tabs.get(tab)?);
     blocking(move || {
+        let _busy = Busy::new();
         let path = l.bring_back(version)?;
         s.refresh();
         Ok(path.file_name().unwrap_or_default().to_string_lossy().into_owned())
@@ -355,6 +509,7 @@ async fn send_to(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, t
     let (s, other, ui) = (tabs.get(tab)?, tabs.get(to)?, Ui::Window(hwnd(&window)?));
     let (items, dest) = (chosen(&s, &ids)?, open_dir(&other)?);
     blocking(move || {
+        let _busy = Busy::new();
         let r = finish(&app.state::<History>(), kind_of(kind), ops::transfer(kind, &items, &dest, ui));
         s.refresh();
         other.refresh();
@@ -367,6 +522,7 @@ async fn send_to(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, t
 async fn undo(app: AppHandle, window: WebviewWindow) -> Res<String> {
     let ui = Ui::Window(hwnd(&window)?);
     blocking(move || {
+        let _busy = Busy::new();
         let r = app.state::<History>().undo(ui);
         let all: Vec<Arc<Session>> = app.state::<Tabs>().0.lock().values().cloned().collect();
         all.iter().for_each(|s| s.refresh());
@@ -508,6 +664,16 @@ fn main() {
         })
         .manage(Tabs::default())
         .manage(History::default())
+        .manage(Jobs::default())
+        .manage(Found::default())
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && BUSY.load(Ordering::SeqCst) > 0
+            {
+                api.prevent_close();
+                let _ = window.emit("still-busy", ());
+            }
+        })
         .register_asynchronous_uri_scheme_protocol("vynk", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
@@ -518,7 +684,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_folder, search, stop, resolve, close_tab, refresh, set_view, rows, range, resync, locate, find_prefix, home, open_file, new_folder, rename, recycle, copy, paste,
             drop_files, windows_menu, drag_out, send_to, undo, preview_text, explain, library, set_library,
-            forget_versions, versions, bring_back
+            forget_versions, versions, bring_back, cancel, zip, read_space, view_space, find_twins, recycle_twins, drop_found, quit
         ])
         .run(tauri::generate_context!())
         .expect("VynK Files could not start");

@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "The main window only hears events; every file action goes through VynK's own commands.",
   "windows": ["main"],
-  "permissions": ["core:event:default", "core:webview:default", "core:window:default"]
+  "permissions": ["core:event:default", "core:webview:default", "core:window:default", "core:window:allow-set-theme"]
 }

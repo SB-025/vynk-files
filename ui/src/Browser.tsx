@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Columns2, Eye, EyeOff, FolderPlus, LayoutGrid, List, RotateCw, Search, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { Say } from "./App";
+import type { Say, Tool, Work } from "./App";
 import { api, type HomeInfo, type Outcome, type Row, type SortKey, type Status, type ViewSpec } from "./api";
 import { count, crumbs, ext, items, join, parent, parseSearch, searchPath, size, title, when } from "./format";
 import { PlaceIcon } from "./icons";
@@ -52,9 +52,13 @@ type Props = {
   isSaved: boolean;
   saveSearch: (name: string) => void;
   openSettings: () => void;
+  favourites: string[];
+  toggleFavourite: (path: string) => void;
+  openTool: (tool: Tool) => void;
+  work: Work;
 };
 
-export default function Browser({ tab, visible, active, other, path, canBack, canForward, home, go, openTab, focusPane, split, say, isSaved, saveSearch, openSettings }: Props) {
+export default function Browser({ tab, visible, active, other, path, canBack, canForward, home, go, openTab, focusPane, split, say, isSaved, saveSearch, openSettings, favourites, toggleFavourite, openTool, work }: Props) {
   const [status, setStatus] = useState<Status>(EMPTY);
   const search = useMemo(() => parseSearch(path), [path]);
   /** What is in the search box. In a folder it filters at once; Enter looks in subfolders too. */
@@ -259,6 +263,16 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
   const fullPath = (row: Row) => join(row.folder ?? path, row.name);
   const openRow = (row: Row) => (row.dir ? go(tab, fullPath(row)) : void attempt(() => api.openFile(tab, row.id)));
   const rowOf = (id: number) => [...cache.current.rows.values()].find((r) => r.id === id);
+  const makeZip = (unpack: boolean) => {
+    const ids = chosen();
+    const row = ids.length === 1 ? rowOf(ids[0]) : undefined;
+    return attempt(async () => {
+      const name = await work(unpack ? `Unpacking ${row?.name ?? ""}` : "Making a zip file", (job) => api.zip(tab, ids, unpack, job));
+      if (!name) return say("Cancelled.");
+      if (now.current.path === path && !search) pending.current = { name };
+      say(unpack ? `Unpacked into "${name}".` : `Made "${name}".`, true);
+    });
+  };
   const act = {
     open: () => {
       const ids = chosen();
@@ -276,6 +290,14 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       if (row && !row.dir) setPast(row);
     },
     deleted: () => setPast(null),
+    favourite: () => {
+      const row = chosen().length === 1 ? rowOf(chosen()[0]) : undefined;
+      toggleFavourite(row ? fullPath(row) : path);
+    },
+    space: () => openTool({ kind: "space", path }),
+    duplicates: () => openTool({ kind: "duplicates", path }),
+    zip: () => makeZip(false),
+    unzip: () => makeZip(true),
     preview: () => setPeek((on) => !on && selection.current.focusId !== null),
     rename: () => chosen().length === 1 && setRenaming(chosen()[0]),
     location: () => {
@@ -633,7 +655,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       )}
       {peek && peeked && <Preview tab={tab} row={peeked} close={() => setPeek(false)} open={() => openRow(peeked)} />}
       {past !== undefined && <Versions tab={tab} row={past} close={() => setPast(undefined)} say={say} openSettings={openSettings} done={(name) => (pending.current = { name })} />}
-      {menu && <Menu at={menu} other={other?.path ? title(other.path) : ""} close={() => setMenu(null)} act={act} many={sel.ids.size > 1} openTab={() => menu.row && openTab(fullPath(menu.row))} />}
+      {menu && <Menu at={menu} starred={favourites.includes(menu.row ? fullPath(menu.row) : path)} searching={!!search} other={other?.path ? title(other.path) : ""} close={() => setMenu(null)} act={act} many={sel.ids.size > 1} openTab={() => menu.row && openTab(fullPath(menu.row))} />}
     </section>
   );
 }
@@ -751,12 +773,25 @@ function RenameBox({ row, done }: { row: Row; done: (name: string | null) => voi
   );
 }
 
-type Actions = Record<"open" | "copy" | "cut" | "paste" | "recycle" | "rename" | "newFolder" | "refresh" | "windowsMenu" | "location" | "copyOver" | "moveOver" | "preview" | "versions" | "deleted", () => unknown>;
+type Actions = Record<"open" | "copy" | "cut" | "paste" | "recycle" | "rename" | "newFolder" | "refresh" | "windowsMenu" | "location" | "copyOver" | "moveOver" | "preview" | "versions" | "deleted" | "favourite" | "space" | "duplicates" | "zip" | "unzip", () => unknown>;
 
-function Menu({ at, other, close, act, many, openTab }: { other: string; at: { x: number; y: number; row: Row | null }; close: () => void; act: Actions; many: boolean; openTab: () => void }) {
+function Menu({ at, starred, searching, other, close, act, many, openTab }: { starred: boolean; searching: boolean; other: string; at: { x: number; y: number; row: Row | null }; close: () => void; act: Actions; many: boolean; openTab: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const list = useMemo<([string, string, () => unknown] | null)[]>(() => {
-    if (!at.row) return [["Paste", "Ctrl+V", act.paste], null, ["New folder", "Ctrl+Shift+N", act.newFolder], ["Refresh", "F5", act.refresh], null, ["Deleted files…", "", act.deleted]];
+    const star: [string, string, () => unknown] = [starred ? "Remove from favourites" : "Add to favourites", "", act.favourite];
+    if (!at.row && searching) return [["Refresh", "F5", act.refresh]];
+    if (!at.row)
+      return [
+        ["Paste", "Ctrl+V", act.paste],
+        null,
+        ["New folder", "Ctrl+Shift+N", act.newFolder],
+        ["Refresh", "F5", act.refresh],
+        null,
+        star,
+        ["Deleted files…", "", act.deleted],
+        ["What takes up space here…", "", act.space],
+        ["Find duplicates here…", "", act.duplicates],
+      ];
     return [
       ...(many ? [] : [["Open", "Enter", act.open] as [string, string, () => unknown], ["Preview", "Space", act.preview] as [string, string, () => unknown]]),
       ...(at.row.dir && !many ? [["Open in new tab", "Middle click", openTab] as [string, string, () => unknown]] : []),
@@ -767,6 +802,9 @@ function Menu({ at, other, close, act, many, openTab }: { other: string; at: { x
       ...(other ? ([[`Copy to ${other}`, "Other pane", act.copyOver], [`Move to ${other}`, "Other pane", act.moveOver]] as [string, string, () => unknown][]) : []),
       ...(many ? [] : [["Rename", "F2", act.rename] as [string, string, () => unknown]]),
       ["Move to Recycle Bin", "Delete", act.recycle],
+      null,
+      ...(at.row.dir && !many ? [star] : []),
+      ...(!many && ext(at.row.name) === "zip" && !at.row.dir ? [["Unpack here", "", act.unzip] as [string, string, () => unknown]] : [["Make a zip file", "", act.zip] as [string, string, () => unknown]]),
       ...(at.row.dir || many ? [] : [["Previous versions…", "", act.versions] as [string, string, () => unknown]]),
       null,
       ["More options…", "", act.windowsMenu],
@@ -780,7 +818,7 @@ function Menu({ at, other, close, act, many, openTab }: { other: string; at: { x
     el.querySelector("button")?.focus();
   }, [at]);
   return (
-    <div className="veil" onMouseDown={close} onContextMenu={close}>
+    <div className="veil over" onMouseDown={close} onContextMenu={close}>
       <div
         className="menu"
         role="menu"

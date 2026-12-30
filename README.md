@@ -11,6 +11,7 @@ npm install
 npm run dev      # run while developing
 npm run build    # make the installer: target/release/bundle/nsis/
 cargo test -p vynk-core
+npm run test:ui  # drives the real app: npm run build:ui, then cargo build --profile fast -p vynk-files --features tauri/custom-protocol
 ```
 
 ## How it is built
@@ -37,7 +38,8 @@ To try things without touching your own files, set `VYNK_HOME` to a folder that 
 ## What it does
 
 Tabs, two panes, previews (Space), picture view, undo (Ctrl+Z), search in names on the whole PC, search in the text and
-meaning of documents, photos and scans, searches like "pdfs from last month", smart folders, previous versions.
+meaning of documents, photos and scans, searches like "pdfs from last month", smart folders, previous versions, favourites, zip files,
+what takes up disk space, duplicate files, light and dark.
 
 ## Next
 

@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import type { Say } from "./App";
 import { api, type Library } from "./api";
 import { count, size } from "./format";
+import { applyTheme, savedTheme, type Theme } from "./theme";
 
 const doing = { "": "", looking: "Looking through your folders…", reading: "Reading files", learning: "Learning what files are about" };
 
 export default function Settings({ close, say }: { close: () => void; say: Say }) {
   const [lib, setLib] = useState<Library | null>(null);
+  const [theme, setTheme] = useState(savedTheme);
   const [asking, setAsking] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -23,7 +25,15 @@ export default function Settings({ close, say }: { close: () => void; say: Say }
     <div className="veil peek" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="dialog" role="dialog" aria-label="Settings" tabIndex={-1} ref={box} onKeyDown={(e) => e.key === "Escape" && close()}>
         <h1>Settings</h1>
-        <p>Both features look after Desktop, Documents, Downloads, Pictures, Music and Videos. What they store stays on this PC.</p>
+        <div className="switch">
+          <b>Appearance</b>
+          <select aria-label="Appearance" value={theme} onChange={(e) => (setTheme(e.target.value as Theme), applyTheme(e.target.value as Theme))}>
+            <option value="system">Same as Windows</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+        <p>The two features below look after Desktop, Documents, Downloads, Pictures, Music and Videos. What they store stays on this PC.</p>
         <label className="switch">
           <b>Smart search</b>
           <input type="checkbox" checked={!!on?.smart} disabled={!lib} onChange={(e) => void set({ smart: e.target.checked })} />

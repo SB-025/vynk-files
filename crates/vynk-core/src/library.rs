@@ -66,9 +66,9 @@ const MIN_FREE: u64 = 5 << 30;
 
 /// Folders full of files that programs made.
 const SKIP: &[&str] = &["node_modules", "target", "dist", "build", "venv", "__pycache__", "site-packages", "vendor"];
-const REPARSE: u32 = 0x400;
+pub(crate) const REPARSE: u32 = 0x400;
 /// Only in the cloud: reading such a file would download it.
-const ONLINE_ONLY: u32 = 0x1000 | 0x40_0000 | 0x4_0000;
+pub(crate) const ONLINE_ONLY: u32 = 0x1000 | 0x40_0000 | 0x4_0000;
 
 const KEPT: &[&str] = &[
     "txt", "md", "csv", "rtf", "tex", "doc", "docx", "docm", "odt", "xls", "xlsx", "xlsm", "ods", "ppt", "pptx", "odp", "pdf", "psd", "ai", "svg", "fig", "blend", "dwg", "skp", "xd", "afphoto", "afdesign", "html", "css", "js",
@@ -83,7 +83,7 @@ fn key(p: &Path) -> String {
     p.to_string_lossy().trim_end_matches('\\').to_lowercase()
 }
 
-fn skipped(name: &str) -> bool {
+pub(crate) fn skipped(name: &str) -> bool {
     name.starts_with('.') || name.starts_with('$') || name.starts_with("~$") || SKIP.iter().any(|s| s.eq_ignore_ascii_case(name))
 }
 
@@ -774,7 +774,7 @@ fn pieces(path: &Path, body: &str) -> Vec<String> {
     words.chunks(130).take(8).map(|c| format!("{name}. {}", c.join(" "))).collect()
 }
 
-fn millis(m: &std::fs::Metadata) -> i64 {
+pub(crate) fn millis(m: &std::fs::Metadata) -> i64 {
     use std::os::windows::fs::MetadataExt;
     (m.last_write_time() / 10_000) as i64 - 11_644_473_600_000
 }
@@ -789,7 +789,7 @@ fn entry(path: &Path, base: Option<&Path>) -> Option<Entry> {
     Some(Entry { id: 0, name, raw: None, size: m.len(), modified: millis(&m), attrs: m.file_attributes(), folder: Some(Arc::new(path.parent()?.into())), rank: 0, note: None })
 }
 
-fn free(dir: &Path) -> u64 {
+pub(crate) fn free(dir: &Path) -> u64 {
     let mut n = 0;
     let w = wide(dir);
     let _ = unsafe { GetDiskFreeSpaceExW(PCWSTR(w.as_ptr()), Some(&mut n), None, None) };

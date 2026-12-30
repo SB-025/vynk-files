@@ -154,6 +154,8 @@ pub enum Kind {
     Rename,
     Recycle,
     NewFolder,
+    /// A zip file, or a folder unpacked from one.
+    Made,
 }
 
 #[derive(Debug)]
@@ -189,7 +191,7 @@ impl History {
         let Some(step) = self.0.lock().pop() else { return Err(OpError::Refused("There's nothing to undo.".into())) };
         let total = step.pairs.len();
         let (mut left, mut first_error) = (Vec::new(), None);
-        if step.kind == Kind::Copy {
+        if matches!(step.kind, Kind::Copy | Kind::Made) {
             let (there, _): (Vec<_>, Vec<_>) = step.pairs.into_iter().partition(|(_, to)| exists(to));
             let made: Vec<PathBuf> = there.iter().map(|(_, to)| to.clone()).collect();
             if !made.is_empty()
@@ -224,6 +226,7 @@ impl History {
         Ok(match step.kind {
             Kind::Move => format!("Moved {} back.", things(done)),
             Kind::Copy => format!("Undid the copy of {}. The copies are in the Recycle Bin.", things(done)),
+            Kind::Made => "Moved it to the Recycle Bin.".into(),
             Kind::Rename => "Undid the rename.".into(),
             Kind::Recycle => format!("Restored {}.", things(done)),
             Kind::NewFolder => "Removed the new folder.".into(),
