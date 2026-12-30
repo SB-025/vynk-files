@@ -14,14 +14,13 @@ run("tools", 9353, (h) => {
   fs.truncateSync(`${h}/Documents/large.txt`, 10 * 2 ** 30);
 }, async ({ p, home, ok, until, row, names, toast, open, menu, act, app }) => {
   const d = `${home}\\Downloads`;
-  const hero = () => p.locator(".hero").innerText();
-  const [back, first] = [await p.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), await hero()];
+  const back = await p.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
   ok("starts black", back === "rgb(0, 0, 0)", back);
   await p.waitForTimeout(1200);
   await shot(p, "home");
   ok("has its own font", await p.evaluate(() => document.fonts.check('600 20px "Outfit Variable"', "Find") && [...document.fonts].some((f) => f.status === "loaded")));
-  ok("the words change", await until(async () => (await hero()) !== first));
-  ok("letters move", await p.evaluate(() => document.querySelector(".hero b").getAnimations({ subtree: true }).length > 0));
+  await p.locator(".home h1").first().hover();
+  ok("letters move", await p.evaluate(() => document.querySelector(".home h1").getAnimations({ subtree: true }).length > 0));
   await open(d);
   await menu("Pics", "Add to favourites");
   ok("favourite", (await p.locator(".smart .side").first().innerText()) === "Pics");

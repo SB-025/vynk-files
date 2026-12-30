@@ -21,6 +21,3 @@ export function applyMotion(on: boolean) {
   localStorage.setItem("motion", on ? "on" : "off");
   document.documentElement.dataset.motion = on ? "on" : "off";
 }
-
-/** Whether text may move: the user's choice here, and the one in Windows. */
-export const moves = () => savedMotion() && !matchMedia("(prefers-reduced-motion: reduce)").matches;

@@ -7,7 +7,7 @@ import type { Say, Tool, Work } from "./App";
 import { api, type HomeInfo, type Outcome, type Row, type SortKey, type Status, type ViewSpec } from "./api";
 import { count, crumbs, ext, items, join, parent, parseSearch, searchPath, size, title, when } from "./format";
 import { PlaceIcon } from "./icons";
-import { Heading, Hero } from "./Letters";
+import { Heading } from "./Letters";
 import Preview, { Thumb } from "./Preview";
 import SmartNotice from "./SmartNotice";
 import Versions from "./Versions";
@@ -563,7 +563,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       </div>
 
       {!path ? (
-        <Home home={home} visible={visible} search={searchBox} go={(p) => go(tab, p)} notice={<SmartNotice visible={visible} say={say} />} />
+        <Home home={home} search={searchBox} go={(p) => go(tab, p)} notice={<SmartNotice visible={visible} say={say} />} />
       ) : (
         <>
           {spec.filter && (
@@ -716,9 +716,8 @@ function AddressBar({ path, editing, setEditing, go, submit }: { path: string; e
   );
 }
 
-const Home = ({ home, visible, search, go, notice }: { home: HomeInfo; visible: boolean; search: React.ReactNode; go: (path: string) => void; notice: React.ReactNode }) => (
+const Home = ({ home, search, go, notice }: { home: HomeInfo; search: React.ReactNode; go: (path: string) => void; notice: React.ReactNode }) => (
   <div className="home">
-    <Hero visible={visible} />
     {search}
     {notice}
     <Heading text="Folders" />
