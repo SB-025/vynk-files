@@ -11,6 +11,11 @@ run("tools", 9353, (h) => {
   fs.writeFileSync(`${h}/Downloads/Pics/b.txt`, "hello");
   fs.writeFileSync(`${h}/Documents/copy of a.bin`, Buffer.alloc(5 << 20, 1));
   fs.writeFileSync(`${h}/Documents/large.txt`, "");
+  fs.writeFileSync(`${h}/Downloads/bill.pdf`, "x");
+  fs.writeFileSync(`${h}/Downloads/setup.exe`, "program");
+  fs.mkdirSync(`${h}/Recent`);
+  // as Windows does when a file is opened
+  execFileSync("powershell", ["-NoProfile", "-Command", "$l = (New-Object -ComObject WScript.Shell).CreateShortcut($env:L); $l.TargetPath = $env:T; $l.Save()"], { env: { ...process.env, L: `${h}\\Recent\\b.lnk`, T: `${h}\\Downloads\\Pics\\b.txt` } });
   fs.truncateSync(`${h}/Documents/large.txt`, 10 * 2 ** 30);
 }, async ({ p, home, ok, until, row, names, toast, open, menu, act, app }) => {
   const d = `${home}\\Downloads`;
@@ -21,9 +26,24 @@ run("tools", 9353, (h) => {
   ok("has its own font", await p.evaluate(() => document.fonts.check('600 20px "Outfit Variable"', "Find") && [...document.fonts].some((f) => f.status === "loaded")));
   await p.locator(".home h1").first().hover();
   ok("letters move", await p.evaluate(() => document.querySelector(".home h1").getAnimations({ subtree: true }).length > 0));
+  const recents = async () => (await p.locator(".recent span").allInnerTexts()).map((t) => t.split("\n")[0].trim());
+  await until(async () => (await recents()).length > 0);
+  const r = await recents();
+  ok("recent files", r.includes("b.txt") && r.includes("bill.pdf") && !r.includes("setup.exe"), r.join());
+  await p.locator(".side.foot").click();
+  await p.getByLabel("Recent files on Home").uncheck();
+  ok("can be hidden", await until(async () => (await recents()).length === 0));
+  await p.getByLabel("Recent files on Home").check();
+  await p.getByRole("button", { name: "Close", exact: true }).click();
+  await until(async () => (await recents()).length > 0);
+  await p.getByLabel("Show b.txt in its folder").click();
+  ok("shows a recent file in its folder", await until(async () => (await names()).join() === "deep,b.txt"));
   await open(d);
   await menu("Pics", "Add to favourites");
   ok("favourite", (await p.locator(".smart .side").first().innerText()) === "Pics");
+  await p.locator(".sidebar .side").first().click();
+  ok("favourite on Home", await until(async () => (await p.locator(".home .cards").first().innerText()) === "Pics"));
+  await shot(p, "home");
   await p.locator(".smart .side").first().click();
   ok("opens it", await until(async () => (await names()).join() === "deep,b.txt"));
   await open(d);

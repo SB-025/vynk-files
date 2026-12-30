@@ -255,3 +255,12 @@ h1:hover .letters > span > span { animation: wave 0.7s calc(var(--i) * 40ms); }
 :root[data-motion="off"] *, :root[data-motion="off"] *::before { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 .dialog, .sheet { border: 1px solid var(--line); }
+.recents { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 2px 10px; margin: 0 -10px; }
+.recent { display: flex; align-items: center; min-width: 0; border-radius: 9px; }
+.recent:hover { background: var(--hover); }
+.recent > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 7px 10px; text-align: left; border-radius: 9px; }
+.recent span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.recent small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.recent .icon { margin-right: 6px; opacity: 0; color: var(--accent); }
+.recent:hover .icon, .recent .icon:focus-visible { opacity: 1; }
+.tip { margin: 0; color: var(--soft); }

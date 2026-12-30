@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
 use vynk_core::archive::{self, ZipError};
 use vynk_core::ask::Ask;
 use vynk_core::brain::Helper;
+use vynk_core::recent::{self, Recent};
 use vynk_core::disk::{self, Space, KindRow, SpaceView, Twins};
 use vynk_core::library::{Info, Library, Settings, Version};
 use vynk_core::ops::{self, OpError, Transfer, Ui};
@@ -207,6 +208,43 @@ struct Home {
 #[tauri::command]
 async fn home() -> Res<Home> {
     blocking(|| Home { places: places::places(), drives: places::drives() }).await
+}
+
+/// Every file the Home page has shown, so that it can only ask for those. A number stays with its file.
+#[derive(Default)]
+struct Shown(Mutex<Vec<PathBuf>>);
+
+#[derive(Serialize)]
+struct RecentRow {
+    id: usize,
+    #[serde(flatten)]
+    file: Recent,
+}
+
+#[tauri::command]
+async fn recent(app: AppHandle) -> Res<Vec<RecentRow>> {
+    blocking(move || {
+        let files = recent::recent(8);
+        let shown = app.state::<Shown>();
+        let mut shown = shown.0.lock();
+        files
+            .into_iter()
+            .map(|file| {
+                let id = shown.iter().position(|p| *p == file.path).unwrap_or_else(|| {
+                    shown.push(file.path.clone());
+                    shown.len() - 1
+                });
+                RecentRow { id, file }
+            })
+            .collect()
+    })
+    .await
+}
+
+#[tauri::command]
+async fn open_recent(shown: State<'_, Shown>, id: usize) -> Res<()> {
+    let path = shown.0.lock().get(id).cloned().ok_or("This file isn't in the list any more.")?;
+    blocking(move || shell::open(path)).await?.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -671,7 +709,7 @@ fn main() {
         .manage(Tabs::default())
         .manage(History::default())
         .manage(Jobs::default())
-        .manage(Found::default())
+        .manage(Found::default()).manage(Shown::default())
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event
                 && BUSY.load(Ordering::SeqCst) > 0
@@ -690,7 +728,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_folder, search, stop, resolve, close_tab, refresh, set_view, rows, range, resync, locate, find_prefix, home, open_file, new_folder, rename, recycle, copy, paste,
             drop_files, windows_menu, drag_out, send_to, undo, preview_text, explain, library, set_library,
-            forget_versions, versions, bring_back, cancel, zip, read_space, view_space, view_types, find_twins, recycle_twins, drop_found, quit
+            forget_versions, versions, bring_back, cancel, zip, read_space, view_space, view_types, recent, open_recent, find_twins, recycle_twins, drop_found, quit
         ])
         .run(tauri::generate_context!())
         .expect("VynK Files could not start");

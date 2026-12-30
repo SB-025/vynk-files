@@ -6,8 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import type { Say, Tool, Work } from "./App";
 import { api, type HomeInfo, type Outcome, type Row, type SortKey, type Status, type ViewSpec } from "./api";
 import { count, crumbs, ext, items, join, parent, parseSearch, searchPath, size, title, when } from "./format";
-import { PlaceIcon } from "./icons";
-import { Heading } from "./Letters";
+import Home from "./Home";
 import Preview, { Thumb } from "./Preview";
 import SmartNotice from "./SmartNotice";
 import Versions from "./Versions";
@@ -563,7 +562,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       </div>
 
       {!path ? (
-        <Home home={home} search={searchBox} go={(p) => go(tab, p)} notice={<SmartNotice visible={visible} say={say} />} />
+        <Home home={home} visible={visible} favourites={favourites} say={say} search={searchBox} go={(p) => go(tab, p)} notice={<SmartNotice visible={visible} say={say} />} />
       ) : (
         <>
           {spec.filter && (
@@ -715,39 +714,6 @@ function AddressBar({ path, editing, setEditing, go, submit }: { path: string; e
     </div>
   );
 }
-
-const Home = ({ home, search, go, notice }: { home: HomeInfo; search: React.ReactNode; go: (path: string) => void; notice: React.ReactNode }) => (
-  <div className="home">
-    {search}
-    {notice}
-    <Heading text="Folders" />
-    <div className="cards">
-      {home.places.map((p) => (
-        <button key={p.path} onClick={() => go(p.path)}>
-          <PlaceIcon kind={p.kind} size={22} />
-          <span>{p.name}</span>
-        </button>
-      ))}
-    </div>
-    <Heading text="Drives" />
-    <div className="cards">
-      {home.drives.map((d) => (
-        <button key={d.path} onClick={() => go(d.path)}>
-          <PlaceIcon kind={d.kind} size={22} />
-          <span>
-            {d.name}
-            {d.total > 0 && (
-              <>
-                <i className="bar"><b style={{ width: `${100 - (d.free / d.total) * 100}%` }} className={d.free / d.total < 0.1 ? "full" : ""} /></i>
-                <small>{size(d.free)} free of {size(d.total)}</small>
-              </>
-            )}
-          </span>
-        </button>
-      ))}
-    </div>
-  </div>
-);
 
 function RenameBox({ row, done }: { row: Row; done: (name: string | null) => void }) {
   const over = useRef(false);

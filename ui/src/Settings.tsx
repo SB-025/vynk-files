@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Say } from "./App";
 import { api, type Library } from "./api";
 import { count, size } from "./format";
+import { setShowsRecent, showsRecent } from "./Home";
 import { Heading } from "./Letters";
 import { applyMotion, applyTheme, savedMotion, savedTheme, type Theme } from "./theme";
 
@@ -11,6 +12,7 @@ export default function Settings({ close, say }: { close: () => void; say: Say }
   const [lib, setLib] = useState<Library | null>(null);
   const [theme, setTheme] = useState(savedTheme);
   const [motion, setMotion] = useState(savedMotion);
+  const [recent, setRecent] = useState(showsRecent);
   const [asking, setAsking] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -39,6 +41,11 @@ export default function Settings({ close, say }: { close: () => void; say: Say }
           <b>Animated text</b>
           <input type="checkbox" checked={motion} onChange={(e) => (setMotion(e.target.checked), applyMotion(e.target.checked))} />
           <p>Headings move when they appear. This also stays off when animation effects are off in Windows.</p>
+        </label>
+        <label className="switch">
+          <b>Recent files on Home</b>
+          <input type="checkbox" checked={recent} onChange={(e) => (setRecent(e.target.checked), setShowsRecent(e.target.checked))} />
+          <p>Shows the files you opened last in any app, and what is new in your folders.</p>
         </label>
         <p>The two features below look after Desktop, Documents, Downloads, Pictures, Music and Videos. What they store stays on this PC.</p>
         <label className="switch">
