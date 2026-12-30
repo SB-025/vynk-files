@@ -1,14 +1,15 @@
-import { ArrowDownWideNarrow, ChartPie, CirclePlus, Copy, Folder, Home as HomeIcon, Pin, Plus, Settings as Cog, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowDownWideNarrow, ChartPie, CirclePlus, Copy, Folder, Home as HomeIcon, Pin, MonitorSmartphone, Plus, Settings as Cog, Sparkles, Trash2, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type HomeInfo, type Place } from "./api";
+import { api, type HomeInfo, type Place, type Question } from "./api";
 import Browser from "./Browser";
 import Connect from "./Connect";
-import { BIN, isPlace, items, parseSearch, searchPath, title } from "./format";
+import { BIN, count, isPlace, items, size, parseSearch, searchPath, title } from "./format";
 import { PlaceIcon } from "./icons";
 import { commandOf, keyOf, withKey } from "./keys";
 import Shortcuts from "./Shortcuts";
+import Nearby, { type Parcel } from "./Nearby";
 import Rules from "./Rules";
 import Popup, { colours } from "./Popup";
 import Settings from "./Settings";
@@ -47,7 +48,7 @@ const savedFavourites = (): string[] => {
   }
   return [];
 };
-export type Tool = { kind: "space" | "duplicates" | "rules"; path: string };
+export type Tool = { kind: "space" | "duplicates" | "rules" | "send"; path: string; parcel?: Parcel };
 /** Shows long work with its progress and a way to stop it. */
 export type Work = <T>(label: string, f: (job: number) => Promise<T>) => Promise<T>;
 
@@ -104,7 +105,10 @@ export default function App({ given }: { given: string | null }) {
     const off = listen<{ window: string; what: [number, string, string] }>("copy-saved", ({ payload: p }) => p.window === label && setCopies((c) => [...c.filter((x) => x[0] !== p.what[0]), p.what]));
     return () => void off.then((f) => f());
   }, []);
-  const busyDialog = settings || keys || !!tool || closing || connecting || !!question;
+  /** What another PC wants to know. */
+  const [asked, setAsked] = useState<{ id: number; question: Question }[]>([]);
+  const answer = (id: number, yes: boolean) => (setAsked((l) => l.filter((q) => q.id !== id)), void api.answer(id, yes));
+  const busyDialog = asked.length > 0 || settings || keys || !!tool || closing || connecting || !!question;
   const runWork = useCallback<Work>(async (label, f) => {
     const job = nextJob();
     setWork((w) => [...w, { job, label }]);
@@ -117,6 +121,16 @@ export default function App({ given }: { given: string | null }) {
   useEffect(() => {
     const off = listen("still-busy", () => setClosing(true));
     return () => void off.then((f) => f());
+  }, []);
+  useEffect(() => {
+    const mine = <T,>(event: string, f: (what: T) => void) => listen<{ window: string; what: T }>(event, ({ payload: p }) => p.window === label && f(p.what));
+    const all = [
+      mine<{ id: number; question: Question }>("nearby-asks", (q) => setAsked((l) => [...l, q])),
+      mine<[number, string]>("nearby-arriving", ([job, from]) => setWork((w) => [...w, { job, label: `Receiving from ${from}` }])),
+      mine<{ from: string; items: number; folder: string | null; problem: string | null }>("nearby-arrived", (a) => say(a.problem ?? `${items(a.items)} from ${a.from} arrived in ${title(a.folder ?? "")}.`, !a.problem)),
+      listen<number>("nearby-over", ({ payload: id }) => (setAsked((l) => l.filter((q) => q.id !== id)), setWork((w) => w.filter((x) => x.job !== id)))),
+    ];
+    return () => all.forEach((off) => void off.then((f) => f()));
   }, []);
   useEffect(() => {
     const off = listen<{ window: string; what: number }>("rules-ran", ({ payload: p }) => p.window === label && say(`Your folder rules sorted ${items(p.what)}.`, true));
@@ -469,6 +483,10 @@ export default function App({ given }: { given: string | null }) {
           <ArrowDownWideNarrow size={17} />
           <span>Folder rules</span>
         </button>
+        <button className="side" onClick={() => setTool({ kind: "send", path: "" })}>
+          <MonitorSmartphone size={17} />
+          <span>Other PCs</span>
+        </button>
         <button className="side foot" onClick={() => setSettings(true)}>
           <Cog size={17} />
           <span>Settings</span>
@@ -529,6 +547,29 @@ export default function App({ given }: { given: string | null }) {
       {tool?.kind === "space" && <Space path={tool.path} drives={home.drives} close={() => setTool(null)} say={say} go={(p) => (setTool(null), go(pane.id, p))} />}
       {tool?.kind === "duplicates" && <Duplicates path={tool.path} close={() => setTool(null)} say={say} go={(p) => (setTool(null), go(pane.id, p))} />}
       {connecting && <Connect close={() => setConnecting(false)} work={runWork} done={(p) => (setConnecting(false), loadHome(), go(pane.id, p))} />}
+      {tool?.kind === "send" && <Nearby parcel={tool.parcel} close={() => setTool(null)} say={say} work={runWork} />}
+      {asked.slice(0, 1).map(({ id, question: q }) => (
+        <div key={id} className="veil peek" onKeyDown={(e) => e.key === "Escape" && answer(id, false)}>
+          <div className="dialog" role="alertdialog" aria-label={q.kind === "pair" ? "Pair" : "Take files"}>
+            {q.kind === "pair" ? (
+              <>
+                <Heading text={`Pair with ${q.name}?`} />
+                <p>Both PCs must show this code. Say yes only if they are the same.</p>
+                <p className="code">{q.code}</p>
+              </>
+            ) : (
+              <>
+                <Heading text={`${q.name} is sending you something`} />
+                <p>{count(q.files)} {q.files === 1 ? "file" : "files"}, {size(q.bytes)}: {q.first.join(", ")}</p>
+              </>
+            )}
+            <div className="end">
+              <button className="plain" autoFocus onClick={() => answer(id, false)}>No</button>
+              <button className="go" onClick={() => answer(id, true)}>{q.kind === "pair" ? "The codes are the same" : "Take it"}</button>
+            </div>
+          </div>
+        </div>
+      ))}
       {question && (
         <div className="veil peek" onKeyDown={(e) => e.key === "Escape" && question.answer(false)}>
           <div className="dialog" role="alertdialog" aria-label={question.title}>

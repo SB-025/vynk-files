@@ -407,6 +407,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     space: () => openTool({ kind: "space", path }),
     duplicates: () => openTool({ kind: "duplicates", path }),
     rules: () => openTool({ kind: "rules", path }),
+    send: () => chosen().length && openTool({ kind: "send", path, parcel: { tab, ids: chosen(), name: rowOf(chosen()[0])?.name ?? "" } }),
     zip: () => makeZip(false),
     archive: () => {
       const at = menu;
@@ -966,7 +967,7 @@ function RenameBox({ row, done }: { row: Row; done: (name: string | null) => voi
   );
 }
 
-type Actions = Record<"open" | "copy" | "cut" | "paste" | "recycle" | "rename" | "newFolder" | "refresh" | "windowsMenu" | "location" | "copyOver" | "moveOver" | "preview" | "versions" | "deleted" | "favourite" | "space" | "duplicates" | "zip" | "unzip" | "duplicate" | "convert" | "archive" | "restore" | "erase" | "rules", () => unknown> & { group: (x: number, y: number) => unknown; tag: (colour: string | null) => unknown };
+type Actions = Record<"open" | "copy" | "cut" | "paste" | "recycle" | "rename" | "newFolder" | "refresh" | "windowsMenu" | "location" | "copyOver" | "moveOver" | "preview" | "versions" | "deleted" | "favourite" | "space" | "duplicates" | "zip" | "unzip" | "duplicate" | "convert" | "archive" | "restore" | "erase" | "rules" | "send", () => unknown> & { group: (x: number, y: number) => unknown; tag: (colour: string | null) => unknown };
 
 function Menu({ at, bin, packed, far, fixed, otherAway, starred, searching, other, close, act, many, openTab }: { bin: boolean; packed: boolean; far: boolean; fixed: boolean; otherAway: boolean; starred: boolean; searching: boolean; other: string; at: { x: number; y: number; row: Row | null }; close: () => void; act: Actions; many: boolean; openTab: () => void }) {
   const list = useMemo<Item[]>(() => {
@@ -1021,6 +1022,7 @@ function Menu({ at, bin, packed, far, fixed, otherAway, starred, searching, othe
       ...(at.row.dir && !many ? [star] : []),
       ...(!many && isArchive(at.row.name) && !at.row.dir ? [["Unpack here", "", act.unzip] as [string, string, () => unknown]] : [["Make a zip file", "", act.zip], ["Make another archive…", "", act.archive]] as [string, string, () => unknown][]),
       ...(!at.row.dir && formsFor(at.row.name).length ? [["Convert…", "", act.convert] as [string, string, () => unknown]] : []),
+      ["Send to another PC…", "", act.send],
       ...(at.row.dir || many ? [] : [["Previous versions…", "", act.versions] as [string, string, () => unknown]]),
       null,
       ["More options…", "", act.windowsMenu],

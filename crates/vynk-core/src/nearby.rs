@@ -412,7 +412,7 @@ impl Nearby {
         let k = self.kept.lock();
         let mut heard = self.heard.lock();
         heard.retain(|_, h| h.when.elapsed() < Duration::from_secs(20));
-        let mut devices: Vec<Device> = k.peers.iter().map(|p| (id_of(&p.key), p)).map(|(id, p)| Device { address: heard.get(&id).map(|h| h.at.to_string()), id, name: p.name.clone(), paired: true }).collect();
+        let mut devices: Vec<Device> = k.peers.iter().map(|p| (id_of(&p.key), p)).map(|(id, p)| Device { address: heard.get(&id).map(|h| h.at.to_string()), name: heard.get(&id).map_or(&p.name, |h| &h.name).clone(), id, paired: true }).collect();
         let known: HashSet<String> = devices.iter().map(|d| d.id.clone()).collect();
         let mut others: Vec<Device> = heard.iter().filter(|(id, _)| !known.contains(*id)).map(|(id, h)| Device { id: id.clone(), name: h.name.clone(), paired: false, address: Some(h.at.to_string()) }).collect();
         others.sort_by(|a, b| a.name.cmp(&b.name));

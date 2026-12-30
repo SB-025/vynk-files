@@ -106,6 +106,14 @@ input.address { user-select: text; padding: 0 10px; }
 .edit .path input { flex: 1; }
 .edit .fields p { align-self: end; margin: 0; }
 .dialog .end > span { margin-right: auto; }
+.pc { display: flex; align-items: center; gap: 12px; padding: 9px 2px; border-top: 1px solid var(--line); }
+.pc > i { width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
+.pc > i.here { background: var(--accent); }
+.pc span { flex: 1; min-width: 0; }
+.pc b, .pc small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dialog form.fields { grid-template-columns: 1fr auto; align-items: end; margin-top: 14px; }
+.fields p { align-self: end; margin: 0; }
+.dialog .code { font: 600 44px var(--display); letter-spacing: 0.08em; text-align: center; color: var(--accent); }
 .beside.columns { overflow-x: auto; }
 .columns .listing { flex: 0 0 280px; border-right: 1px solid var(--line); }
 .columns .listing .head { display: none; }

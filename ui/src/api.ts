@@ -31,7 +31,17 @@ export type FolderRule = { name: string; folder: string; auto: boolean; when: Wh
 /** `to` is null for the Recycle Bin. */
 export type RuleStep = { from: string; to: string | null; rule: number };
 
+/** A PC with VynK Files; `address` only while it is there. */
+export type NearbyState = { on: boolean; name: string; folder: string; address: string | null; devices: { id: string; name: string; paired: boolean; address: string | null }[] };
+export type Question = { kind: "pair"; name: string; code: string } | { kind: "take"; name: string; files: number; bytes: number; first: string[] };
+
 export const api = {
+  nearby: () => invoke<NearbyState>("nearby"),
+  setNearby: ({ on, name, folder }: NearbyState) => invoke<void>("set_nearby", { on, name, folder }),
+  pair: (address: string, id: number) => invoke<boolean>("pair", { address, id }),
+  forgetPc: (id: string) => invoke<void>("forget_pc", { id }),
+  sendNear: (tab: number, ids: number[], to: string, id: number) => invoke<boolean>("send_near", { tab, ids, to, id }),
+  answer: (id: number, yes: boolean) => invoke<void>("answer", { id, yes }),
   pickFolder: () => invoke<string | null>("pick_folder"),
   rules: () => invoke<FolderRule[]>("rules"),
   setRules: (rules: FolderRule[]) => invoke<void>("set_rules", { rules }),

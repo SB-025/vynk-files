@@ -20,6 +20,7 @@ use vynk_core::index::Index;
 use vynk_core::library::{Info, Library, Settings, Version};
 use vynk_core::ops::{self, OpError, Transfer, Ui};
 use vynk_core::places::{Drive, Place};
+use vynk_core::nearby::{self, Nearby, Question};
 use vynk_core::rules::{FolderRule, Rules, Step as RuleStep};
 use vynk_core::search::Scope;
 use vynk_core::session::{Finder, Groups, Resync, Rows, Session, Status};
@@ -1135,6 +1136,138 @@ async fn apply_rules(app: AppHandle, window: WebviewWindow, id: u32) -> Res<Outc
     job(app, id, move |step| run_rules(&handle, steps, ui, step)).await?
 }
 
+/// What the user is being asked by another PC, and who waits for the answer.
+#[derive(Default)]
+struct Asked(Mutex<HashMap<u32, std::sync::mpsc::Sender<bool>>>);
+
+/// Between the part that talks to other PCs and the windows.
+struct Door(AppHandle);
+
+#[derive(Clone, Serialize)]
+struct Asking {
+    id: u32,
+    question: Question,
+}
+
+#[derive(Clone, Serialize)]
+struct Arrived {
+    from: String,
+    items: usize,
+    folder: Option<PathBuf>,
+    problem: Option<String>,
+}
+
+/// Numbers for what starts here and not in a window, far from those of the windows.
+fn number() -> u32 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(4_000_000_000);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Shows that files are arriving, until it is dropped.
+struct Arriving {
+    app: AppHandle,
+    id: u32,
+    stop: Arc<AtomicBool>,
+    last: Instant,
+    _busy: Busy,
+}
+impl Drop for Arriving {
+    fn drop(&mut self) {
+        self.app.state::<Jobs>().0.lock().remove(&self.id);
+        let _ = self.app.emit("nearby-over", self.id);
+    }
+}
+
+impl nearby::Host for Door {
+    fn ask(&self, question: Question) -> bool {
+        let (id, (tx, rx)) = (number(), std::sync::mpsc::channel());
+        let asked = self.0.state::<Asked>();
+        asked.0.lock().insert(id, tx);
+        if let Some(w) = front(&self.0) {
+            let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
+        }
+        tell(&self.0, "nearby-asks", Asking { id, question });
+        let r = rx.recv_timeout(Duration::from_secs(115)).unwrap_or(false);
+        asked.0.lock().remove(&id);
+        let _ = self.0.emit("nearby-over", id);
+        r
+    }
+
+    fn receiving(&self, from: &str) -> Box<dyn FnMut(u64, u64) -> bool> {
+        let id = number();
+        let stop = self.0.state::<Jobs>().0.lock().entry(id).or_default().clone();
+        tell(&self.0, "nearby-arriving", (id, from.to_string()));
+        let mut a = Arriving { app: self.0.clone(), id, stop, last: Instant::now(), _busy: Busy::new() };
+        Box::new(move |done, total| {
+            if a.last.elapsed() > Duration::from_millis(120) {
+                a.last = Instant::now();
+                let _ = a.app.emit("step", Step { job: a.id, done, total });
+            }
+            !a.stop.load(Ordering::Relaxed)
+        })
+    }
+
+    fn received(&self, from: &str, result: Result<Vec<PathBuf>, OpError>) {
+        let mut what = Arrived { from: from.into(), items: 0, folder: None, problem: None };
+        match result {
+            Ok(made) => {
+                what.items = made.len();
+                what.folder = made.first().and_then(|p| p.parent()).map(PathBuf::from);
+                self.0.state::<History>().add(Kind::Made, made.into_iter().map(|p| (p.clone(), p)).collect());
+                refresh_all(&self.0);
+            }
+            Err(OpError::Cancelled) => return,
+            Err(e) => what.problem = Some(e.to_string()),
+        }
+        tell(&self.0, "nearby-arrived", what);
+    }
+}
+
+type Near<'a> = State<'a, Arc<Nearby>>;
+
+#[tauri::command]
+async fn nearby(near: Near<'_>) -> Res<nearby::State> {
+    Ok(near.state())
+}
+
+#[tauri::command]
+async fn set_nearby(near: Near<'_>, on: bool, name: String, folder: PathBuf) -> Res<()> {
+    let n = near.inner().clone();
+    blocking(move || n.set(on, &name, &folder)).await?.map_err(|e| e.to_string())
+}
+
+/// Pairs with the PC at an address. False when it was called off.
+#[tauri::command]
+async fn pair(app: AppHandle, near: Near<'_>, address: String, id: u32) -> Res<bool> {
+    let n = near.inner().clone();
+    job(app, id, move |step| or_cancelled(n.pair(&address, &mut || step(0, 0))).map(|r| r == Some(true))).await?
+}
+
+#[tauri::command]
+async fn forget_pc(near: Near<'_>, id: String) -> Res<()> {
+    let n = near.inner().clone();
+    blocking(move || n.forget(&id)).await?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn send_near(app: AppHandle, near: Near<'_>, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, to: String, id: u32) -> Res<bool> {
+    let n = near.inner().clone();
+    let items = to_read(&*tabs.get(tab)?, &ids)?;
+    job(app, id, move |step| {
+        let _busy = Busy::new();
+        let items = away::real(items, &mut |a, b| step(a, b)).map_err(|e| e.to_string())?;
+        or_cancelled(n.send(&to, &items, &mut |a, b| step(a, b))).map(|r| r == Some(true))
+    })
+    .await?
+}
+
+#[tauri::command]
+fn answer(asked: State<'_, Asked>, id: u32, yes: bool) {
+    if let Some(tx) = asked.0.lock().remove(&id) {
+        let _ = tx.send(yes);
+    }
+}
+
 /// Lets go of what the tool window needed.
 #[tauri::command]
 fn drop_found(window: WebviewWindow, found: State<'_, Found>) {
@@ -1375,6 +1508,8 @@ fn main() {
                 remote::start(d.join("connections"));
             }
             app.manage(Rules::read(dir.as_ref().map(|d| d.join("rules.json")).unwrap_or_default()));
+            let arrivals = places::places().into_iter().find(|p| p.kind == "downloads").map(|p| p.path).unwrap_or_default();
+            app.manage(Nearby::start(dir.as_ref().map(|d| d.join("nearby.json")).unwrap_or_default(), arrivals, Arc::new(Door(app.handle().clone()))));
             let handle = app.handle().clone();
             let pause = Duration::from_secs(if places::practice().is_some() { 1 } else { 10 });
             std::thread::spawn(move || {
@@ -1437,6 +1572,7 @@ fn main() {
         .manage(Start(Mutex::new(asked_for(std::env::args_os().map(|a| a.to_string_lossy().into_owned())))))
         .manage(History::default())
         .manage(Jobs::default())
+        .manage(Asked::default())
         .manage(Found::default())
         .manage(Shown::default())
         .manage(Windows::default())
@@ -1456,7 +1592,7 @@ fn main() {
             });
         })
         .invoke_handler(tauri::generate_handler![
-            open_folder, search, stop, resolve, close_tab, refresh, set_view, pick_folder, rules, set_rules, plan_rules, apply_rules, rows, groups, restore, erase, range, resync, locate, find_prefix, home, open_file, new_folder, rename, recycle, copy, paste,
+            open_folder, search, stop, resolve, close_tab, refresh, set_view, nearby, set_nearby, pair, forget_pc, send_near, answer, pick_folder, rules, set_rules, plan_rules, apply_rules, rows, groups, restore, erase, range, resync, locate, find_prefix, home, open_file, new_folder, rename, recycle, copy, paste,
             drop_files, windows_menu, drag_out, send_to, undo, preview_text, explain, library, set_library,
             forget_versions, versions, bring_back, cancel, zip, convert, takes_over, started_with, duplicate, set_tag, compare, read_details, folder_size, view_map, fetch, unlock, read_space, view_space, view_types, recent, open_recent, quick, plan_names, rename_all, find_twins, recycle_twins, drop_found, quit,
             phones, eject, can_connect, get_helper, probe, connect, disconnect, save_back, new_window, handed

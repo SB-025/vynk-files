@@ -34,12 +34,15 @@ export default function Rules({ folder, close, say, work }: { folder: string; cl
   }, [say]);
   const save = async (next: FolderRule[]) => {
     setNote("");
+    // shown at once, and taken back when it can't be saved
+    const before = rules;
+    setRules(next);
     try {
       await api.setRules(next);
-      setRules(next);
       setPlan(null);
       return true;
     } catch (e) {
+      setRules(before);
       setNote(String(e));
       return false;
     }
