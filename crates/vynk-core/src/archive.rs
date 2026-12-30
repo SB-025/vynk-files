@@ -78,25 +78,54 @@ pub fn save_new(dir: &Path, stem: &str, dot: &str, content: &[u8]) -> Res<PathBu
 pub fn pack(items: &[PathBuf], progress: Progress) -> Res<PathBuf> {
     let Some(first) = items.first() else { return Err(ZipError::Refused("Nothing is selected.".into())) };
     let dir = first.parent().ok_or_else(|| ZipError::Refused("A whole drive can't be packed.".into()))?;
-    // path on the disk, path in the zip, size (None for a folder), date
-    let mut all: Vec<(PathBuf, String, Option<u64>, i64)> = Vec::new();
     let mut names = std::collections::HashSet::new();
+    let mut list = Vec::new();
     for item in items {
-        let name = item.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let meta = std::fs::symlink_metadata(verbatim(item)).map_err(|e| no(&name, e))?;
         // from search results, two items can have the same name
+        let name = item.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let mut inside = name.clone();
         let mut n = 2;
         while !names.insert(inside.to_lowercase()) {
             inside = format!("{n} {name}");
             n += 1;
         }
+        list.push((item.clone(), inside));
+    }
+    let stem = if items.len() == 1 && !first.is_dir() { first.file_stem() } else { first.file_name() }.unwrap_or_default().to_string_lossy();
+    let (path, file) = unique(dir, &stem, ".zip", create_new)?;
+    let make = || -> Res<()> {
+        let mut zip = ZipWriter::new(BufWriter::new(file));
+        write(&mut zip, &list, progress)?;
+        let file = zip.finish().map_err(|e| no("The zip file couldn't be finished", e))?;
+        file.into_inner().map_err(|e| no("The zip file couldn't be finished", e))?.sync_all().map_err(|e| no("The zip file couldn't be finished", e))
+    };
+    let r = make();
+    if r.is_err() {
+        let _ = std::fs::remove_file(verbatim(&path)); // our own, half made
+    }
+    r.map(|()| path)
+}
+
+/// A time in milliseconds as zip files keep it.
+pub(crate) fn date(millis: i64) -> DateTime {
+    let date = Local.timestamp_millis_opt(millis).earliest().and_then(|d| {
+        DateTime::from_date_and_time(d.year().try_into().ok()?, d.month() as u8, d.day() as u8, d.hour() as u8, d.minute() as u8, d.second().min(59) as u8).ok()
+    });
+    date.unwrap_or_default()
+}
+
+/// Adds files and folders with everything in them, each under the name it is to have.
+pub(crate) fn write<W: Write + io::Seek>(zip: &mut ZipWriter<W>, items: &[(PathBuf, String)], progress: Progress) -> Res<()> {
+    // path on the disk, path in the zip, size (None for a folder), date
+    let mut all: Vec<(PathBuf, String, Option<u64>, i64)> = Vec::new();
+    for (item, inside) in items {
+        let meta = std::fs::symlink_metadata(verbatim(item)).map_err(|e| no(inside, e))?;
         let modified = crate::library::millis(&meta);
         if !meta.is_dir() {
-            all.push((item.clone(), inside, Some(meta.len()), modified));
+            all.push((item.clone(), inside.clone(), Some(meta.len()), modified));
             continue;
         }
-        let mut folders = vec![(item.clone(), inside, modified)];
+        let mut folders = vec![(item.clone(), inside.clone(), modified)];
         while let Some((folder, inside, modified)) = folders.pop() {
             let mut found: Vec<Entry> = Vec::new();
             list_dir(&folder, 1024, &|| false, &mut |b| found.extend(b)).map_err(|e| no(&inside, e))?;
@@ -111,35 +140,21 @@ pub fn pack(items: &[PathBuf], progress: Progress) -> Res<PathBuf> {
         }
     }
     let total = all.iter().filter_map(|a| a.2).sum();
-    let stem = if items.len() == 1 && all[0].2.is_some() { first.file_stem() } else { first.file_name() }.unwrap_or_default().to_string_lossy();
-    let (path, file) = unique(dir, &stem, ".zip", create_new)?;
-    let write = || -> Res<()> {
-        let mut zip = ZipWriter::new(BufWriter::new(file));
-        let mut done = 0;
-        for (from, name, size, modified) in &all {
-            let date = Local.timestamp_millis_opt(*modified).earliest().and_then(|d| {
-                DateTime::from_date_and_time(d.year().try_into().ok()?, d.month() as u8, d.day() as u8, d.hour() as u8, d.minute() as u8, d.second().min(59) as u8).ok()
-            });
-            let ext = from.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
-            let how = if PACKED.contains(&ext.as_str()) { CompressionMethod::Stored } else { CompressionMethod::Deflated };
-            let o = SimpleFileOptions::default().compression_method(how).large_file(size.unwrap_or(0) >= 0xF000_0000).last_modified_time(date.unwrap_or_default());
-            if size.is_none() {
-                zip.add_directory(name.as_str(), o).map_err(|e| no(name, e))?;
-                continue;
-            }
-            // one that can't be read stops it all: a zip that silently lacks a file is worse than none
-            let mut f = File::open(verbatim(from)).map_err(|e| no(format!("\"{name}\" can't be read, so no zip file was made"), e))?;
-            zip.start_file(name.as_str(), o).map_err(|e| no(name, e))?;
-            copy(&mut f, &mut zip, &mut done, total, progress).map_err(|e| e.map_or(ZipError::Cancelled, |e| no(format!("\"{name}\" couldn't be packed"), e)))?;
+    let mut done = 0;
+    for (from, name, size, modified) in &all {
+        let ext = from.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+        let how = if PACKED.contains(&ext.as_str()) { CompressionMethod::Stored } else { CompressionMethod::Deflated };
+        let o = SimpleFileOptions::default().compression_method(how).large_file(size.unwrap_or(0) >= 0xF000_0000).last_modified_time(date(*modified));
+        if size.is_none() {
+            zip.add_directory(name.as_str(), o).map_err(|e| no(name, e))?;
+            continue;
         }
-        let file = zip.finish().map_err(|e| no("The zip file couldn't be finished", e))?;
-        file.into_inner().map_err(|e| no("The zip file couldn't be finished", e))?.sync_all().map_err(|e| no("The zip file couldn't be finished", e))
-    };
-    let r = write();
-    if r.is_err() {
-        let _ = std::fs::remove_file(verbatim(&path)); // our own, half made
+        // one that can't be read stops it all: a zip that silently lacks a file is worse than none
+        let mut f = File::open(verbatim(from)).map_err(|e| no(format!("\"{name}\" can't be read, so no zip file was made"), e))?;
+        zip.start_file(name.as_str(), o).map_err(|e| no(name, e))?;
+        copy(&mut f, zip, &mut done, total, progress).map_err(|e| e.map_or(ZipError::Cancelled, |e| no(format!("\"{name}\" couldn't be packed"), e)))?;
     }
-    r.map(|()| path)
+    Ok(())
 }
 
 /// A name from a zip as a path inside the new folder: no way up, no drive, nothing Windows can't store.

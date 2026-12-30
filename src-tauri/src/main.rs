@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde::Serialize;
 use tauri::http::{Request, Response, StatusCode};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use vynk_core::archive::{self, ZipError};
 use vynk_core::ask::Ask;
 use vynk_core::brain::Helper;
@@ -27,7 +27,9 @@ use vynk_core::view::ViewSpec;
 use vynk_core::renames::{self, Plan, Rule};
 use vynk_core::details::Details;
 use vynk_core::disk::Block;
-use vynk_core::{convert as convert_file, details, packed, takeover, tags, clipboard, paths, places, preview, shell};
+use vynk_core::away::{self, Act};
+use vynk_core::remote::{self, Wish};
+use vynk_core::{iso, phone, convert as convert_file, details, packed, takeover, tags, clipboard, paths, places, preview, shell};
 
 #[derive(Default)]
 struct Tabs(Mutex<HashMap<u32, Arc<Session>>>);
@@ -43,6 +45,8 @@ struct Outcome {
     undoable: usize,
     /// How many can't be taken back: they replaced a file or were deleted for good.
     lost: usize,
+    /// Asked to move, but only copied: the originals are still where they were.
+    kept: bool,
 }
 
 /// Notes what was done, so that it can be undone; also what was done before a cancel or a failure.
@@ -50,10 +54,31 @@ fn finish(history: &History, kind: Kind, (report, result): (Report, Result<(), O
     let (undoable, lost) = (report.pairs.len(), report.lost);
     history.add(kind, report.pairs);
     match result {
-        Ok(()) => Ok(Outcome { done: true, undoable, lost }),
-        Err(OpError::Cancelled) => Ok(Outcome { done: false, undoable, lost }),
+        Ok(()) => Ok(Outcome { done: true, undoable, lost, kept: false }),
+        Err(OpError::Cancelled) => Ok(Outcome { done: false, undoable, lost, kept: false }),
         Err(e) => Err(e.to_string()),
     }
+}
+
+/// Changes something in an archive, on a server or on a phone. Only an archive can be put back as it was.
+async fn elsewhere(app: AppHandle, ui: Ui, what: Act, id: u32) -> Res<Outcome> {
+    let handle = app.clone();
+    job(app, id, move |step| {
+        let _busy = Busy::new();
+        let (pairs, result) = match away::act(what, ui, &mut |a, b| step(a, b)) {
+            Ok(p) => (p, Ok(())),
+            Err(e) => (Vec::new(), Err(e)),
+        };
+        let r = finish(&handle.state::<History>(), Kind::Edit, (Report::of(pairs), result));
+        refresh_all(&handle);
+        r
+    })
+    .await?
+}
+
+fn refresh_all(app: &AppHandle) {
+    let all: Vec<Arc<Session>> = app.state::<Tabs>().0.lock().values().cloned().collect();
+    all.iter().for_each(|s| s.refresh());
 }
 
 /// How many file operations are running. Closing the window would stop them halfway.
@@ -90,12 +115,12 @@ impl Tabs {
     }
 }
 
-const PACKED: &str = "What is in an archive can't be changed here. Copy it out first, or use Unpack.";
+const PACKED: &str = "This works only with files on this PC. Copy them out first.";
 
 /// Items to do something to.
 fn chosen(s: &Session, ids: &[u32]) -> Res<Vec<PathBuf>> {
     let items = to_read(s, ids)?;
-    if items.iter().any(|p| packed::within(p)) { Err(PACKED.into()) } else { Ok(items) }
+    if items.iter().any(|p| away::within(p)) { Err(PACKED.into()) } else { Ok(items) }
 }
 
 /// Items only to look at or copy; they may be in an archive.
@@ -104,8 +129,13 @@ fn to_read(s: &Session, ids: &[u32]) -> Res<Vec<PathBuf>> {
 }
 
 fn open_dir(s: &Session) -> Res<PathBuf> {
-    let dir = s.folder().ok_or("These are search results. Open a folder to put something in it.")?;
-    if packed::split(&dir).is_some() { Err(PACKED.into()) } else { Ok(dir) }
+    let dir = folder_of(s)?;
+    if away::is_place(&dir) { Err(PACKED.into()) } else { Ok(dir) }
+}
+
+/// The open folder, wherever it is.
+fn folder_of(s: &Session) -> Res<PathBuf> {
+    s.folder().ok_or_else(|| "These are search results. Open a folder to put something in it.".into())
 }
 
 fn hwnd(w: &WebviewWindow) -> Res<isize> {
@@ -134,7 +164,7 @@ async fn search(app: AppHandle, tabs: State<'_, Tabs>, index: State<'_, Names>, 
     let query = Ask::new(&text).ok_or("Type something to look for.")?;
     // "tag:red" is no search in names but a list of its own
     let colour = text.strip_prefix("tag:").filter(|c| base.is_empty() && tags::COLOURS.contains(c)).map(str::to_string);
-    let folder = if base.is_empty() { None } else { Some(paths::parse(&base).ok_or("This folder can't be searched.")?) };
+    let folder = if base.is_empty() { None } else { Some(paths::parse(&base).filter(|f| away::far(f).is_none()).ok_or("Searching in subfolders works only on this PC. Here you can filter the open folder.")?) };
     let session = tabs.get_or_new(app, tab);
     let library = library.0.clone();
     let index = index.0.clone();
@@ -274,11 +304,152 @@ struct Home {
     places: Vec<Place>,
     drives: Vec<Drive>,
     clouds: Vec<Place>,
+    /// Drives that are disc images we opened.
+    discs: Vec<PathBuf>,
+    remotes: Vec<Place>,
 }
 
 #[tauri::command]
 async fn home() -> Res<Home> {
-    blocking(|| Home { places: places::places(), drives: places::drives(), clouds: places::clouds() }).await
+    blocking(|| {
+        let drives = places::drives();
+        let discs = drives.iter().map(|d| d.path.clone()).filter(|d| iso::ours(d)).collect();
+        let remotes = remote::connections().into_iter().map(|c| Place { path: PathBuf::from(remote::ROOT).join(&c.name), name: c.name, kind: if matches!(c.kind.as_str(), "sftp" | "ftp") { "network" } else { "cloud" } }).collect();
+        Home { places: places::places(), drives, clouds: places::clouds(), discs, remotes }
+    })
+    .await
+}
+
+/// The phones and cameras that are connected. On its own, because one that is locked or asleep answers late.
+#[tauri::command]
+async fn phones() -> Res<Vec<Place>> {
+    blocking(|| phone::connected().into_iter().map(|n| Place { kind: "phone", path: PathBuf::from(phone::ROOT).join(&n), name: n }).collect()).await
+}
+
+#[tauri::command]
+async fn eject(drive: PathBuf) -> Res<()> {
+    blocking(move || iso::eject(&drive)).await
+}
+
+/// Whether the helper for connections is there.
+#[tauri::command]
+async fn can_connect() -> Res<bool> {
+    blocking(remote::ready).await
+}
+
+fn or_cancelled<T>(r: Result<T, OpError>) -> Res<Option<T>> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(OpError::Cancelled) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Fetches that helper. False when cancelled.
+#[tauri::command]
+async fn get_helper(app: AppHandle, id: u32) -> Res<bool> {
+    job(app, id, |step| or_cancelled(remote::install(&mut |a, b| step(a, b))).map(|r| r.is_some())).await?
+}
+
+/// What tells an SFTP server from another: its keys, and a short form to compare.
+#[tauri::command]
+async fn probe(host: String, port: String) -> Res<(String, String)> {
+    blocking(move || remote::probe(host.trim(), port.trim())).await?.map_err(|e| e.to_string())
+}
+
+/// Makes a connection and returns the folder to open. Nothing when cancelled.
+#[tauri::command]
+async fn connect(app: AppHandle, wish: Wish, id: u32) -> Res<Option<PathBuf>> {
+    job(app, id, move |step| or_cancelled(remote::add(&wish, &mut |a, b| step(a, b))).map(|n| n.map(|n| PathBuf::from(remote::ROOT).join(n)))).await?
+}
+
+#[tauri::command]
+async fn disconnect(name: String) -> Res<()> {
+    blocking(move || remote::remove(&name)).await?.map_err(|e| e.to_string())
+}
+
+/// Puts a copy that was changed in another program back where it came from. False when cancelled.
+#[tauri::command]
+async fn save_back(app: AppHandle, window: WebviewWindow, copy: u32, id: u32) -> Res<Outcome> {
+    let ui = Ui::Window(hwnd(&window)?);
+    let handle = app.clone();
+    job(app, id, move |step| {
+        let _busy = Busy::new();
+        let (pairs, result) = match away::bring_back(copy, ui, &mut |a, b| step(a, b)) {
+            Ok(p) => (p, Ok(())),
+            Err(e) => (Vec::new(), Err(e)),
+        };
+        let r = finish(&handle.state::<History>(), Kind::Edit, (Report::of(pairs), result));
+        refresh_all(&handle);
+        r
+    })
+    .await?
+}
+
+/// The windows by name and handle, and what a new one is to open: its tabs, as the interface wrote them.
+#[derive(Default)]
+struct Windows {
+    open: Mutex<Vec<(String, isize)>>,
+    handed: Mutex<HashMap<String, String>>,
+}
+
+/// The window that hears about things from outside: the one in front, or the first.
+fn front(app: &AppHandle) -> Option<WebviewWindow> {
+    let labels: Vec<String> = app.state::<Windows>().open.lock().iter().map(|w| w.0.clone()).collect();
+    let all: Vec<WebviewWindow> = labels.iter().filter_map(|l| app.get_webview_window(l)).collect();
+    all.iter().find(|w| w.is_focused().unwrap_or(false)).or(all.first()).cloned()
+}
+
+#[derive(Clone, Serialize)]
+struct Told<T: Clone> {
+    window: String,
+    what: T,
+}
+
+/// Every window hears an event; the one that is meant knows itself by its name.
+fn tell<T: Clone + Serialize>(app: &AppHandle, event: &str, what: T) {
+    if let Some(w) = front(app) {
+        let _ = app.emit(event, Told { window: w.label().into(), what });
+    }
+}
+
+/// Opens another window with these tabs, at a place on the screen when one is given.
+#[tauri::command]
+async fn new_window(app: AppHandle, tabs: String, at: Option<(f64, f64)>) -> Res<()> {
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    let label = format!("win-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let mut config = app.config().app.windows.first().cloned().ok_or("No window can be made.")?;
+    config.label = label.clone();
+    if let Some((x, y)) = at {
+        (config.x, config.y) = (Some(x), Some(y));
+    }
+    let known = app.state::<Windows>();
+    known.handed.lock().insert(label.clone(), tabs);
+    let window = WebviewWindowBuilder::from_config(&app, &config).and_then(|b| b.build()).map_err(|e| e.to_string())?;
+    known.open.lock().push((label, hwnd(&window)?));
+    Ok(())
+}
+
+/// The tabs that a new window was given. Asked for once.
+#[tauri::command]
+fn handed(window: WebviewWindow, known: State<'_, Windows>) -> Option<String> {
+    known.handed.lock().remove(window.label())
+}
+
+/// How far the numbers of one window's tabs are from the next one's.
+const APART: u32 = 1_000_000;
+
+/// Lets go of everything a closed window had open.
+fn forget(app: &AppHandle, label: &str) {
+    let n = label.strip_prefix("win-").and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+    let gone: Vec<Arc<Session>> = {
+        let tabs = app.state::<Tabs>();
+        let mut all = tabs.0.lock();
+        let ids: Vec<u32> = all.keys().copied().filter(|t| t / APART == n).collect();
+        ids.iter().filter_map(|i| all.remove(i)).collect()
+    };
+    gone.iter().for_each(|s| s.close());
+    app.state::<Found>().0.lock().remove(label);
 }
 
 /// Every file the Home page has shown, so that it can only ask for those. A number stays with its file.
@@ -312,24 +483,34 @@ async fn recent(app: AppHandle) -> Res<Vec<RecentRow>> {
 }
 
 #[tauri::command]
-async fn open_recent(shown: State<'_, Shown>, id: usize) -> Res<()> {
+async fn open_recent(shown: State<'_, Shown>, id: usize) -> Res<Option<PathBuf>> {
     let path = shown.0.lock().get(id).cloned().ok_or("This file isn't in the list any more.")?;
-    blocking(move || shell::open(path)).await?.map_err(|e| e.to_string())
+    blocking(move || launch(path)).await?
+}
+
+/// Opens a file with its program. A disc image becomes a drive instead, which is returned.
+fn launch(path: PathBuf) -> Res<Option<PathBuf>> {
+    if iso::is_disc(&path.to_string_lossy()) {
+        return iso::open(&path).map(Some);
+    }
+    shell::open(path).map(|()| None).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn open_file(tabs: State<'_, Tabs>, tab: u32, id: u32) -> Res<Option<PathBuf>> {
     let path = to_read(&*tabs.get(tab)?, &[id])?.remove(0);
     blocking(move || {
-        if packed::within(&path) {
-            let copy = packed::look(&path, &mut |_, _| true).map_err(|e| e.to_string())?;
+        if away::within(&path) {
+            let copy = away::look(&path, &mut |_, _| true).map_err(|e| e.to_string())?;
             // an archive in an archive is gone into as well
             if copy.file_name().is_some_and(|n| packed::is_archive(&n.to_string_lossy())) {
+                away::opened(&copy, &path);
                 return Ok(Some(copy));
             }
-            return shell::open(copy).map(|()| None).map_err(|e| e.to_string());
+            away::opened(&copy, &path);
+            return launch(copy);
         }
-        shell::open(path).map(|()| None).map_err(|e| e.to_string())
+        launch(path)
     })
     .await?
 }
@@ -340,7 +521,7 @@ async fn fetch(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, l
     let items = to_read(&*tabs.get(tab)?, &ids)?;
     job(app, id, move |step| {
         let mut step = |a, b| step(a, b);
-        let r = if look { packed::look(&items[0], &mut step).map(|_| ()) } else { packed::real(items, &mut step).map(|_| ()) };
+        let r = if look { away::look(&items[0], &mut step).map(|_| ()) } else { away::real(items, &mut step).map(|_| ()) };
         match r {
             Ok(()) => Ok(true),
             Err(ZipError::Cancelled) => Ok(false),
@@ -370,9 +551,15 @@ async fn unlock(tabs: State<'_, Tabs>, tab: u32, id: Option<u32>, password: Stri
 }
 
 #[tauri::command]
-async fn new_folder(app: AppHandle, tabs: State<'_, Tabs>, tab: u32) -> Res<String> {
+async fn new_folder(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, job: u32) -> Res<String> {
     let s = tabs.get(tab)?;
-    let dir = open_dir(&s)?;
+    let dir = folder_of(&s)?;
+    if away::is_place(&dir) {
+        let (d, ui) = (dir.clone(), Ui::Window(hwnd(&window)?));
+        let name = blocking(move || away::new_name(&d)).await??;
+        elsewhere(app, ui, Act::Folder(dir.join(&name)), job).await?;
+        return Ok(name);
+    }
     blocking(move || {
         let name = ops::new_folder(&dir).map_err(|e| e.to_string())?;
         let made = dir.join(&name);
@@ -384,9 +571,12 @@ async fn new_folder(app: AppHandle, tabs: State<'_, Tabs>, tab: u32) -> Res<Stri
 }
 
 #[tauri::command]
-async fn rename(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, id: u32, name: String) -> Res<Outcome> {
+async fn rename(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, id: u32, name: String, job: u32) -> Res<Outcome> {
     let (s, ui) = (tabs.get(tab)?, Ui::Window(hwnd(&window)?));
-    let path = chosen(&s, &[id])?.remove(0);
+    let path = to_read(&s, &[id])?.remove(0);
+    if away::within(&path) {
+        return elsewhere(app, ui, Act::Rename(path, name), job).await;
+    }
     blocking(move || {
         let _busy = Busy::new();
         let r = finish(&app.state::<History>(), Kind::Rename, ops::rename(&path, &name, ui));
@@ -432,9 +622,12 @@ async fn rename_all(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>
 }
 
 #[tauri::command]
-async fn recycle(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>) -> Res<Outcome> {
+async fn recycle(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, job: u32) -> Res<Outcome> {
     let (s, ui) = (tabs.get(tab)?, Ui::Window(hwnd(&window)?));
-    let items = chosen(&s, &ids)?;
+    let items = to_read(&s, &ids)?;
+    if items.iter().any(|p| away::within(p)) {
+        return elsewhere(app, ui, Act::Delete(items), job).await;
+    }
     blocking(move || {
         let _busy = Busy::new();
         let r = finish(&app.state::<History>(), Kind::Recycle, ops::recycle(&items, ui));
@@ -449,16 +642,21 @@ async fn copy(window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u
     let s = tabs.get(tab)?;
     let (items, owner) = (if kind == Transfer::Move { chosen(&s, &ids)? } else { to_read(&s, &ids)? }, hwnd(&window)?);
     blocking(move || {
-        let items = packed::real(items, &mut |_, _| true).map_err(|e| e.to_string())?;
+        let items = away::real(items, &mut |_, _| true).map_err(|e| e.to_string())?;
         clipboard::set_files(kind, &items, owner).map_err(|e| e.to_string())
     })
     .await?
 }
 
 #[tauri::command]
-async fn paste(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32) -> Res<Outcome> {
+async fn paste(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, job: u32) -> Res<Outcome> {
     let (s, owner) = (tabs.get(tab)?, hwnd(&window)?);
-    let dest = open_dir(&s)?;
+    let dest = folder_of(&s)?;
+    if away::is_place(&dest) {
+        let (kind, items) = blocking(move || clipboard::files(owner)).await?.map_err(|e| e.to_string())?.ok_or("There are no files on the clipboard to paste here.")?;
+        let r = elsewhere(app, Ui::Window(owner), Act::Add(items, dest), job).await?;
+        return Ok(Outcome { kept: kind == Transfer::Move && r.done, ..r });
+    }
     blocking(move || {
         let _busy = Busy::new();
         let Some((kind, items)) = clipboard::files(owner).map_err(|e| e.to_string())? else {
@@ -469,7 +667,7 @@ async fn paste(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab
             let made = archive::save_new(&dest, stem, dot, &content).map_err(|e| e.to_string())?;
             app.state::<History>().add(Kind::Made, vec![(made.clone(), made)]);
             s.refresh();
-            return Ok(Outcome { done: true, undoable: 1, lost: 0 });
+            return Ok(Outcome { done: true, undoable: 1, lost: 0, kept: false });
         };
         let r = finish(&app.state::<History>(), kind_of(kind), ops::transfer(kind, &items, &dest, Ui::Window(owner)));
         if kind == Transfer::Move && r.as_ref().is_ok_and(|o| o.done) {
@@ -545,7 +743,7 @@ fn started_with(start: State<'_, Start>) -> Option<String> {
 /// What Windows hands over when a folder is to be opened: a folder, or a file to show.
 fn asked_for(args: impl IntoIterator<Item = String>) -> Option<String> {
     let path = paths::parse(&args.into_iter().nth(1)?)?;
-    let folder = path.is_dir() || packed::split(&path).is_some();
+    let folder = away::is_place(&path) || path.is_dir();
     Some(if folder { path } else { path.parent()?.into() }.to_string_lossy().into_owned())
 }
 
@@ -619,14 +817,18 @@ async fn folder_size(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u
 /// Files dropped on the window. `folder` is the folder row under the pointer, if any. From another program a drop copies
 /// (Shift moves); from this window it moves (Ctrl copies).
 #[tauri::command]
-async fn drop_files(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, files: Vec<PathBuf>, folder: Option<u32>, internal: bool) -> Res<Outcome> {
+async fn drop_files(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, files: Vec<PathBuf>, folder: Option<u32>, internal: bool, job: u32) -> Res<Outcome> {
     let (ctrl, shift) = shell::modifiers();
     let kind = if shift || (internal && !ctrl) { Transfer::Move } else { Transfer::Copy };
     let (s, ui) = (tabs.get(tab)?, Ui::Window(hwnd(&window)?));
     let dest = match folder {
-        Some(id) => chosen(&s, &[id])?.remove(0),
-        None => open_dir(&s)?,
+        Some(id) => to_read(&s, &[id])?.remove(0),
+        None => folder_of(&s)?,
     };
+    if away::is_place(&dest) {
+        let r = elsewhere(app, ui, Act::Add(files, dest), job).await?;
+        return Ok(Outcome { kept: kind == Transfer::Move && r.done, ..r });
+    }
     blocking(move || {
         let _busy = Busy::new();
         let r = finish(&app.state::<History>(), kind_of(kind), ops::transfer(kind, &files, &dest, ui));
@@ -647,7 +849,7 @@ async fn windows_menu(window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, id
 async fn drag_out(window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>) -> Res<()> {
     let (items, owner) = (to_read(&*tabs.get(tab)?, &ids)?, hwnd(&window)?);
     blocking(move || {
-        let items = packed::real(items, &mut |_, _| true).map_err(|e| e.to_string())?;
+        let items = away::real(items, &mut |_, _| true).map_err(|e| e.to_string())?;
         shell::drag(&items, owner).map_err(|e| e.to_string())
     })
     .await?
@@ -699,9 +901,12 @@ async fn zip(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, unp
     let s = tabs.get(tab)?;
     // without items, the archive that is open
     let mut items = match s.status().packed.filter(|_| unpack && ids.is_empty()) {
-        Some(p) => vec![p.into()],
+        Some(p) => vec![PathBuf::from(p)],
         None => chosen(&s, &ids)?,
     };
+    if unpack && packed::is_ours(&items[0]) {
+        return Err("This archive is itself in another place. Copy it into a folder on this PC first, then unpack it there.".into());
+    }
     let handle = app.clone();
     job(app, id, move |step| {
         let _busy = Busy::new();
@@ -722,51 +927,61 @@ async fn zip(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, unp
     .await?
 }
 
-/// What was found out for the open tool window. Only one is open at a time.
+/// What was found out for the open tool window. Each window can have one, and must only ever act on its own.
 #[derive(Default)]
-struct Found {
+struct Found(Mutex<HashMap<String, Arc<Finds>>>);
+impl Found {
+    fn of(&self, w: &WebviewWindow) -> Arc<Finds> {
+        self.0.lock().entry(w.label().into()).or_default().clone()
+    }
+}
+
+#[derive(Default)]
+struct Finds {
     space: Mutex<Option<Space>>,
     twins: Mutex<Vec<Twins>>,
 }
 
 /// Works out what fills a folder or drive. Nothing when cancelled.
 #[tauri::command]
-async fn read_space(app: AppHandle, path: String, id: u32) -> Res<Option<SpaceView>> {
+async fn read_space(app: AppHandle, window: WebviewWindow, path: String, id: u32) -> Res<Option<SpaceView>> {
     let base = paths::parse(&path).ok_or("This folder can't be read.")?;
-    let handle = app.clone();
+    let finds = app.state::<Found>().of(&window);
     job(app, id, move |step| {
         let space = Space::read(&base, &|n| step(n, 0))?;
         let view = space.view(0);
-        *handle.state::<Found>().space.lock() = Some(space);
+        *finds.space.lock() = Some(space);
         view
     })
     .await
 }
 
 #[tauri::command]
-fn view_space(found: State<'_, Found>, node: u32) -> Option<SpaceView> {
-    found.space.lock().as_ref()?.view(node)
+fn view_space(window: WebviewWindow, found: State<'_, Found>, node: u32) -> Option<SpaceView> {
+    found.of(&window).space.lock().as_ref()?.view(node)
 }
 
 #[tauri::command]
-async fn view_map(app: AppHandle, node: u32) -> Res<Option<Block>> {
-    blocking(move || app.state::<Found>().space.lock().as_ref()?.map(node)).await
+async fn view_map(app: AppHandle, window: WebviewWindow, node: u32) -> Res<Option<Block>> {
+    let finds = app.state::<Found>().of(&window);
+    blocking(move || finds.space.lock().as_ref()?.map(node)).await
 }
 
 /// What sorts of files fill a folder that was read.
 #[tauri::command]
-async fn view_types(app: AppHandle, node: u32) -> Res<Option<Vec<KindRow>>> {
-    blocking(move || app.state::<Found>().space.lock().as_ref()?.types(node)).await
+async fn view_types(app: AppHandle, window: WebviewWindow, node: u32) -> Res<Option<Vec<KindRow>>> {
+    let finds = app.state::<Found>().of(&window);
+    blocking(move || finds.space.lock().as_ref()?.types(node)).await
 }
 
 /// Finds files that are there more than once, in a folder or, without one, in all of the user's own.
 #[tauri::command]
-async fn find_twins(app: AppHandle, path: String, id: u32) -> Res<Option<Vec<Twins>>> {
+async fn find_twins(app: AppHandle, window: WebviewWindow, path: String, id: u32) -> Res<Option<Vec<Twins>>> {
     let roots = if path.is_empty() { places::places().into_iter().map(|p| p.path).collect() } else { vec![paths::parse(&path).ok_or("This folder can't be read.")?] };
-    let handle = app.clone();
+    let finds = app.state::<Found>().of(&window);
     job(app, id, move |step| {
         let twins = disk::twins(&roots, &|n| step(n, 0))?;
-        *handle.state::<Found>().twins.lock() = twins.clone();
+        *finds.twins.lock() = twins.clone();
         Some(twins)
     })
     .await
@@ -776,9 +991,10 @@ async fn find_twins(app: AppHandle, path: String, id: u32) -> Res<Option<Vec<Twi
 #[tauri::command]
 async fn recycle_twins(app: AppHandle, window: WebviewWindow, ids: Vec<u32>) -> Res<Outcome> {
     let ui = Ui::Window(hwnd(&window)?);
+    let finds = app.state::<Found>().of(&window);
     blocking(move || {
         let _busy = Busy::new();
-        let items = disk::spare(&app.state::<Found>().twins.lock(), &ids)?;
+        let items = disk::spare(&finds.twins.lock(), &ids)?;
         let r = finish(&app.state::<History>(), Kind::Recycle, ops::recycle(&items, ui));
         let all: Vec<Arc<Session>> = app.state::<Tabs>().0.lock().values().cloned().collect();
         all.iter().for_each(|s| s.refresh());
@@ -789,9 +1005,8 @@ async fn recycle_twins(app: AppHandle, window: WebviewWindow, ids: Vec<u32>) -> 
 
 /// Lets go of what the tool window needed.
 #[tauri::command]
-fn drop_found(found: State<'_, Found>) {
-    *found.space.lock() = None;
-    found.twins.lock().clear();
+fn drop_found(window: WebviewWindow, found: State<'_, Found>) {
+    found.0.lock().remove(window.label());
 }
 
 #[tauri::command]
@@ -857,12 +1072,18 @@ async fn bring_back(shelf: State<'_, Shelf>, tabs: State<'_, Tabs>, tab: u32, ve
 
 /// Copies or moves items to the folder open in another pane.
 #[tauri::command]
-async fn send_to(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, to: u32, kind: Transfer) -> Res<Outcome> {
+async fn send_to(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, to: u32, kind: Transfer, job: u32) -> Res<Outcome> {
     let (s, other, ui) = (tabs.get(tab)?, tabs.get(to)?, Ui::Window(hwnd(&window)?));
-    let (items, dest) = (if kind == Transfer::Move { chosen(&s, &ids)? } else { to_read(&s, &ids)? }, open_dir(&other)?);
+    let (items, dest) = (if kind == Transfer::Move { chosen(&s, &ids)? } else { to_read(&s, &ids)? }, folder_of(&other)?);
+    if away::is_place(&dest) {
+        // between two places that aren't on this PC it goes by way of it
+        let items = blocking(move || away::real(items, &mut |_, _| true)).await?.map_err(|e| e.to_string())?;
+        let r = elsewhere(app, ui, Act::Add(items, dest), job).await?;
+        return Ok(Outcome { kept: kind == Transfer::Move && r.done, ..r });
+    }
     blocking(move || {
         let _busy = Busy::new();
-        let items = packed::real(items, &mut |_, _| true).map_err(|e| e.to_string())?;
+        let items = away::real(items, &mut |_, _| true).map_err(|e| e.to_string())?;
         let r = finish(&app.state::<History>(), kind_of(kind), ops::transfer(kind, &items, &dest, ui));
         s.refresh();
         other.refresh();
@@ -899,8 +1120,8 @@ struct Text {
 async fn preview_text(tabs: State<'_, Tabs>, tab: u32, id: u32) -> Res<Option<Text>> {
     let mut path = to_read(&*tabs.get(tab)?, &[id])?.remove(0);
     let read = blocking(move || {
-        if packed::within(&path) {
-            path = packed::look(&path, &mut |_, _| true).map_err(|e| e.to_string())?;
+        if away::within(&path) {
+            path = away::look(&path, &mut |_, _| true).map_err(|e| e.to_string())?;
         }
         preview::text(&path, 256 << 10).map_err(|e| e.to_string())
     })
@@ -960,8 +1181,8 @@ fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Option<Response<Vec<u8>
     let mut number = || parts.next()?.parse::<u32>().ok();
     let (tab, id) = (number()?, number()?);
     let mut path = app.state::<Tabs>().get(tab).ok()?.paths(&[id])?.remove(0);
-    if packed::within(&path) {
-        path = packed::look(&path, &mut |_, _| true).ok()?;
+    if away::within(&path) {
+        path = away::look(&path, &mut |_, _| true).ok()?;
     }
     // the address changes with the file's date, so an answer stays right
     let answer = Response::builder().header("Cache-Control", "private, max-age=3600").header("X-Content-Type-Options", "nosniff");
@@ -1003,8 +1224,8 @@ fn main() {
     // a second start only opens a tab in the first; when trying things out, each one is on its own
     if places::practice().is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            let _ = app.emit("open-folder", asked_for(args).unwrap_or_default());
-            if let Some(w) = app.get_webview_window("main") {
+            tell(app, "open-folder", asked_for(args).unwrap_or_default());
+            if let Some(w) = front(app) {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
             }
@@ -1018,6 +1239,7 @@ fn main() {
             };
             if let Ok(d) = &dir {
                 tags::start(d.join("tags.json"));
+                remote::start(d.join("connections"));
             }
             let library = dir.and_then(|dir| {
                 let model = dir.join("model");
@@ -1031,12 +1253,30 @@ fn main() {
                 None => (places::drives().into_iter().filter(|d| d.kind == "disk").map(|d| d.path).collect(), std::env::var_os("SystemRoot").map(PathBuf::from).into_iter().collect()),
             };
             app.manage(Names(Index::start(roots, left_out)));
-            // Now and then the event loop goes to sleep after its window has closed, or never hears that it did when that was
-            // during the start, and the program stays behind unseen. So the window itself is watched.
-            let window = app.get_webview_window("main").and_then(|w| hwnd(&w).ok());
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                while window.is_some_and(shell::window_exists) {
+                loop {
+                    std::thread::sleep(Duration::from_millis(1200));
+                    for (copy, from) in away::saved() {
+                        let place = if away::far(&from).is_some() { "place" } else { "archive" };
+                        tell(&handle, "copy-saved", (copy, from.file_name().unwrap_or_default().to_string_lossy().into_owned(), place));
+                    }
+                }
+            });
+            // Now and then the event loop goes to sleep after its window has closed, or never hears that it did when that was
+            // during the start, and the program stays behind unseen. So the windows themselves are watched.
+            if let Some(w) = app.get_webview_window("main") {
+                app.state::<Windows>().open.lock().push(("main".into(), hwnd(&w)?));
+            }
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                loop {
+                    let known = handle.state::<Windows>();
+                    let gone: Vec<_> = known.open.lock().extract_if(.., |w| !shell::window_exists(w.1)).collect();
+                    gone.iter().for_each(|w| forget(&handle, &w.0));
+                    if known.open.lock().is_empty() {
+                        break;
+                    }
                     std::thread::sleep(Duration::from_millis(400));
                 }
                 handle.exit(0);
@@ -1049,7 +1289,9 @@ fn main() {
         .manage(Start(Mutex::new(asked_for(std::env::args_os().map(|a| a.to_string_lossy().into_owned())))))
         .manage(History::default())
         .manage(Jobs::default())
-        .manage(Found::default()).manage(Shown::default())
+        .manage(Found::default())
+        .manage(Shown::default())
+        .manage(Windows::default())
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event
                 && BUSY.load(Ordering::SeqCst) > 0
@@ -1068,7 +1310,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_folder, search, stop, resolve, close_tab, refresh, set_view, rows, range, resync, locate, find_prefix, home, open_file, new_folder, rename, recycle, copy, paste,
             drop_files, windows_menu, drag_out, send_to, undo, preview_text, explain, library, set_library,
-            forget_versions, versions, bring_back, cancel, zip, convert, takes_over, started_with, duplicate, set_tag, compare, read_details, folder_size, view_map, fetch, unlock, read_space, view_space, view_types, recent, open_recent, quick, plan_names, rename_all, find_twins, recycle_twins, drop_found, quit
+            forget_versions, versions, bring_back, cancel, zip, convert, takes_over, started_with, duplicate, set_tag, compare, read_details, folder_size, view_map, fetch, unlock, read_space, view_space, view_types, recent, open_recent, quick, plan_names, rename_all, find_twins, recycle_twins, drop_found, quit,
+            phones, eject, can_connect, get_helper, probe, connect, disconnect, save_back, new_window, handed
         ])
         .run(tauri::generate_context!())
         .expect("VynK Files could not start");

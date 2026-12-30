@@ -29,7 +29,9 @@ run("archives", 9356, (h) => {
   ok("preview in it", await until(async () => (await p.locator(".sheet pre").innerText().catch(() => "")) === "towel"));
   await p.keyboard.press("Escape");
   await p.keyboard.press("Delete");
-  ok("nothing in it is deleted", await until(async () => /can't be changed here/.test(await toast())) && (await names()).length === 2);
+  ok("a file in it is deleted", await list("notes"), await toast());
+  await p.keyboard.press("Control+z");
+  ok("and is there again", await list("notes", "list.txt"), await toast());
   await act.locator(".filter input").fill("plan");
   await act.locator(".filter input").press("Enter");
   ok("search in it", await list("plan.txt"));

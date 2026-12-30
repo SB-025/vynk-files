@@ -20,6 +20,8 @@ function Finder({ search, text, go, say }: { search: React.ReactNode; text: stri
     if (!showsRecent()) return setFiles([]);
     void api.recent().then(setFiles, () => {}); // searching works without them
   };
+  /** A disc image is opened as a drive. */
+  const launch = (id: number) => void api.openRecent(id).then((drive) => drive && go(drive), say);
   const word = text.trim().toLowerCase();
   const [hits, setHits] = useState<(Recent & { dir: boolean })[]>([]);
   useEffect(() => {
@@ -49,7 +51,7 @@ function Finder({ search, text, go, say }: { search: React.ReactNode; text: stri
           {hits.length > 0 && <Heading text="On this PC" />}
           {hits.map((f) => (
             <div key={f.id} className="recent hit">
-              <button title={`Open ${f.path}`} onClick={() => (setOpen(false), f.dir || isArchive(f.path) ? go(f.path) : void api.openRecent(f.id).catch(say))}>
+              <button title={`Open ${f.path}`} onClick={() => (setOpen(false), f.dir || isArchive(f.path) ? go(f.path) : launch(f.id))}>
                 <FileIcon name={title(f.path)} dir={f.dir} size={22} />
                 <span>
                   {title(f.path)}
@@ -63,7 +65,7 @@ function Finder({ search, text, go, say }: { search: React.ReactNode; text: stri
           {shown.length > 0 && <Heading text="Recent files" />}
           {shown.map((f) => (
             <div key={f.id} className="recent">
-              <button title={`Open ${f.path}`} onClick={() => (setOpen(false), isArchive(f.path) ? go(f.path) : void api.openRecent(f.id).catch(say))}>
+              <button title={`Open ${f.path}`} onClick={() => (setOpen(false), isArchive(f.path) ? go(f.path) : launch(f.id))}>
                 <FileIcon name={title(f.path)} dir={false} size={22} />
                 <span>
                   {title(f.path)}

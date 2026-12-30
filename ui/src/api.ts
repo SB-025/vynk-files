@@ -2,11 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type SortKey = "name" | "modified" | "type" | "size" | "match";
 export type ViewSpec = { sort: SortKey; desc: boolean; filter: string; showHidden: boolean };
-export type Status = { tab: number; path: string; version: number; count: number; total: number; loading: boolean; error: string | null; limited: boolean; packed: string | null; };
+export type Status = { tab: number; path: string; version: number; count: number; total: number; loading: boolean; error: string | null; limited: boolean; packed: string | null; far: string | null };
 export type Row = { id: number; name: string; dir: boolean; size: number; modified: number; hidden: boolean; folder: string | null; note: string | null; tag: string | null };
 export type Place = { kind: string; name: string; path: string };
 export type Drive = Place & { free: number; total: number };
-export type HomeInfo = { places: Place[]; drives: Drive[]; clouds: Place[] };
+export type HomeInfo = { places: Place[]; drives: Drive[]; clouds: Place[]; discs: string[]; remotes: Place[] };
+export type Wish = Record<"name" | "kind" | "host" | "port" | "user" | "password" | "key" | "keys" | "client" | "secret", string> & { tls: boolean };
 export type Recent = { id: number; path: string; at: number };
 export type Difference = "only" | "newer" | "older" | "differs" | "same";
 export type Block = { id: number; name: string; dir: boolean; size: number; kind: string; inside: Block[] };
@@ -19,7 +20,7 @@ export type KindRow = { kind: string; size: number; files: number; types: { endi
 export type SpaceView = { path: string; size: number; files: number; parent: number | null; rows: SpaceRow[]; rest: number };
 export type Twins = { size: number; files: { id: number; path: string; modified: number }[] };
 /** What a file operation did. `lost` items replaced something or were deleted for good. */
-export type Outcome = { done: boolean; undoable: number; lost: number };
+export type Outcome = { done: boolean; undoable: number; lost: number; /** Asked to move, but only copied. */ kept: boolean };
 /** A row's position and id. */
 export type Found = [number, number] | null;
 
@@ -39,16 +40,16 @@ export const api = {
   findPrefix: (tab: number, text: string, from: number) => invoke<Found>("find_prefix", { tab, text, from }),
   home: () => invoke<HomeInfo>("home"),
   recent: () => invoke<Recent[]>("recent"),
-  openRecent: (id: number) => invoke<void>("open_recent", { id }),
+  openRecent: (id: number) => invoke<string | null>("open_recent", { id }),
   openFile: (tab: number, id: number) => invoke<string | null>("open_file", { tab, id }),
-  newFolder: (tab: number) => invoke<string>("new_folder", { tab }),
-  rename: (tab: number, id: number, name: string) => invoke<Outcome>("rename", { tab, id, name }),
-  recycle: (tab: number, ids: number[]) => invoke<Outcome>("recycle", { tab, ids }),
+  newFolder: (tab: number, job: number) => invoke<string>("new_folder", { tab, job }),
+  rename: (tab: number, id: number, name: string, job: number) => invoke<Outcome>("rename", { tab, id, name, job }),
+  recycle: (tab: number, ids: number[], job: number) => invoke<Outcome>("recycle", { tab, ids, job }),
   copy: (tab: number, ids: number[], kind: "copy" | "move") => invoke<void>("copy", { tab, ids, kind }),
-  paste: (tab: number) => invoke<Outcome>("paste", { tab }),
-  dropFiles: (tab: number, files: string[], folder: number | null, internal: boolean) => invoke<Outcome>("drop_files", { tab, files, folder, internal }),
+  paste: (tab: number, job: number) => invoke<Outcome>("paste", { tab, job }),
+  dropFiles: (tab: number, files: string[], folder: number | null, internal: boolean, job: number) => invoke<Outcome>("drop_files", { tab, files, folder, internal, job }),
   windowsMenu: (tab: number, ids: number[]) => invoke<void>("windows_menu", { tab, ids }),
-  sendTo: (tab: number, ids: number[], to: number, kind: "copy" | "move") => invoke<Outcome>("send_to", { tab, ids, to, kind }),
+  sendTo: (tab: number, ids: number[], to: number, kind: "copy" | "move", job: number) => invoke<Outcome>("send_to", { tab, ids, to, kind, job }),
   undo: (again = false) => invoke<string>("undo", { again }),
   planNames: (tab: number, ids: number[], rule: Rule) => invoke<Plan[]>("plan_names", { tab, ids, rule }),
   renameAll: (tab: number, ids: number[], rule: Rule) => invoke<Outcome>("rename_all", { tab, ids, rule }),
@@ -79,6 +80,16 @@ export const api = {
   findTwins: (path: string, id: number) => invoke<Twins[] | null>("find_twins", { path, id }),
   recycleTwins: (ids: number[]) => invoke<Outcome>("recycle_twins", { ids }),
   dropFound: () => invoke<void>("drop_found"),
+  phones: () => invoke<Place[]>("phones"),
+  eject: (drive: string) => invoke<void>("eject", { drive }),
+  canConnect: () => invoke<boolean>("can_connect"),
+  getHelper: (id: number) => invoke<boolean>("get_helper", { id }),
+  probe: (host: string, port: string) => invoke<[string, string]>("probe", { host, port }),
+  connect: (wish: Wish, id: number) => invoke<string | null>("connect", { wish, id }),
+  disconnect: (name: string) => invoke<void>("disconnect", { name }),
+  saveBack: (copy: number, id: number) => invoke<Outcome>("save_back", { copy, id }),
+  newWindow: (tabs: string, at: [number, number] | null) => invoke<void>("new_window", { tabs, at }),
+  handed: () => invoke<string | null>("handed"),
   quit: () => invoke<void>("quit"),
   previewText: (tab: number, id: number) => invoke<{ text: string; more: boolean } | null>("preview_text", { tab, id }),
   dragOut: (tab: number, ids: number[]) => invoke<void>("drag_out", { tab, ids }),

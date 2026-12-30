@@ -1,21 +1,24 @@
-import { ChartPie, Copy, Folder, Home as HomeIcon, Pin, Plus, Settings as Cog, Sparkles, X } from "lucide-react";
+import { ChartPie, CirclePlus, Copy, Folder, Home as HomeIcon, Pin, Plus, Settings as Cog, Sparkles, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type HomeInfo } from "./api";
+import { api, type HomeInfo, type Place } from "./api";
 import Browser from "./Browser";
+import Connect from "./Connect";
 import { parseSearch, searchPath, title } from "./format";
 import { PlaceIcon } from "./icons";
 import Popup, { colours } from "./Popup";
 import Settings from "./Settings";
 import { Heading } from "./Letters";
 import { Duplicates, Space } from "./Tools";
-import { nextJob, useStep } from "./job";
+import { base, label, nextJob, useStep } from "./job";
 
 /** `history` holds folder paths; "" is Home. The engine knows a pane by its id. */
 type Pane = { id: number; history: string[]; at: number };
 /** One pane, or two side by side. `focus` is the one that keys and the sidebar act on. */
 type Tab = { id: number; panes: Pane[]; focus: number; pinned?: boolean; comparing?: boolean };
 type State = { tabs: Tab[]; active: number };
+/** Asks before something that can't be taken back. */
+export type Ask = (title: string, text: string, yes: string) => Promise<boolean>;
 export type Say = (what: unknown, undo?: boolean) => void;
 
 /** Smart folders: searches with a name. */
@@ -44,7 +47,7 @@ export type Tool = { kind: "space" | "duplicates"; path: string };
 /** Shows long work with its progress and a way to stop it. */
 export type Work = <T>(label: string, f: (job: number) => Promise<T>) => Promise<T>;
 
-let nextId = 1;
+let nextId = base + 1;
 const newPane = (path = ""): Pane => ({ id: nextId++, history: [path], at: 0 });
 const newTab = (path = ""): Tab => ({ id: nextId++, panes: [newPane(path)], focus: 0 });
 const pathOf = (p: Pane) => p.history[p.at];
@@ -55,7 +58,11 @@ const keep = (t: Tab): Kept => ({ paths: t.panes.map((p) => parseSearch(pathOf(p
 const back = (k: Kept): Tab => ({ ...newTab(), panes: k.paths.slice(0, 2).map((p) => newPane(p)), pinned: k.pinned });
 export const keepsTabs = () => localStorage.getItem("keep-tabs") !== "no";
 export const setKeepsTabs = (on: boolean) => localStorage.setItem("keep-tabs", on ? "yes" : "no");
-const firstTabs = (): State => {
+const firstTabs = (given: string | null): State => {
+  if (given) {
+    const list = (JSON.parse(given) as Kept[]).map(back);
+    return { tabs: list, active: list[0].id };
+  }
   try {
     const { tabs, active } = JSON.parse(localStorage.getItem("tabs") ?? "") as { tabs: Kept[]; active: number };
     // pinned ones always come back
@@ -68,19 +75,31 @@ const firstTabs = (): State => {
   return { tabs: [t], active: t.id };
 };
 
-export default function App() {
-  const [{ tabs, active }, setState] = useState<State>(firstTabs);
-  useEffect(() => localStorage.setItem("tabs", JSON.stringify({ tabs: tabs.map(keep), active: tabs.findIndex((t) => t.id === active) })), [tabs, active]);
+export default function App({ given }: { given: string | null }) {
+  const [{ tabs, active }, setState] = useState<State>(() => firstTabs(given));
+  // only the first window is there again at the next start
+  useEffect(() => void (base === 0 && localStorage.setItem("tabs", JSON.stringify({ tabs: tabs.map(keep), active: tabs.findIndex((t) => t.id === active) }))), [tabs, active]);
   const closed = useRef<Kept[]>([]);
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tab: Tab } | null>(null);
   const dragged = useRef<number | null>(null);
-  const [home, setHome] = useState<HomeInfo>({ places: [], drives: [], clouds: [] });
+  const [home, setHome] = useState<HomeInfo>({ places: [], drives: [], clouds: [], discs: [], remotes: [] });
   const [toast, setToast] = useState<{ text: string; undo?: boolean } | null>(null);
   const toastTimer = useRef(0);
   const [settings, setSettings] = useState(false);
   const [tool, setTool] = useState<Tool | null>(null);
   const [work, setWork] = useState<{ job: number; label: string }[]>([]);
   const [closing, setClosing] = useState(false);
+  const [phones, setPhones] = useState<Place[]>([]);
+  const [connecting, setConnecting] = useState(false);
+  const [question, setQuestion] = useState<{ title: string; text: string; yes: string; answer: (yes: boolean) => void } | null>(null);
+  const ask = useCallback<Ask>((title, text, yes) => new Promise((done) => setQuestion({ title, text, yes, answer: (y) => (setQuestion(null), done(y)) })), []);
+  /** Copies of files from elsewhere that were saved in another program. */
+  const [copies, setCopies] = useState<[number, string, string][]>([]);
+  useEffect(() => {
+    const off = listen<{ window: string; what: [number, string, string] }>("copy-saved", ({ payload: p }) => p.window === label && setCopies((c) => [...c.filter((x) => x[0] !== p.what[0]), p.what]));
+    return () => void off.then((f) => f());
+  }, []);
+  const busyDialog = settings || !!tool || closing || connecting || !!question;
   const runWork = useCallback<Work>(async (label, f) => {
     const job = nextJob();
     setWork((w) => [...w, { job, label }]);
@@ -103,6 +122,15 @@ export default function App() {
     });
   }, []);
   const [smart, setSmart] = useState(savedSmart);
+  // the same in every window
+  useEffect(() => {
+    const changed = (e: StorageEvent) => {
+      if (e.key === "favourites") setFavourites(savedFavourites());
+      if (e.key === "smart") setSmart(savedSmart());
+    };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, []);
   const keepSmart = useCallback((list: Smart[]) => {
     localStorage.setItem("smart", JSON.stringify(list));
     setSmart(list);
@@ -117,7 +145,10 @@ export default function App() {
 
   const redo = useCallback(() => void api.undo(true).then(say, say), [say]);
 
-  const loadHome = useCallback(() => void api.home().then(setHome, say), [say]);
+  const loadHome = useCallback(() => {
+    void api.home().then(setHome, say);
+    void api.phones().then(setPhones, () => {}); // none, then
+  }, [say]);
   useEffect(() => {
     loadHome();
     // a USB stick may have come or gone while another window was in front
@@ -142,7 +173,7 @@ export default function App() {
   // folders that Windows wants opened, now or while running
   useEffect(() => {
     api.startedWith().then((p) => p && openTab(p), say);
-    const off = listen<string>("open-folder", (e) => openTab(e.payload));
+    const off = listen<{ window: string; what: string }>("open-folder", (e) => e.payload.window === label && openTab(e.payload.what));
     return () => void off.then((f) => f());
   }, [openTab, say]);
   const closeTab = useCallback(
@@ -158,6 +189,9 @@ export default function App() {
     },
     [],
   );
+  /** A tab goes on in a window of its own. */
+  const pullOut = (tab: Tab, at: [number, number] | null) =>
+    void api.newWindow(JSON.stringify([keep(tab)]), at).then(() => (closeTab(tab), closed.current.pop()), say);
   const add = (t: Tab) => setState((s) => ({ tabs: [...s.tabs, t], active: t.id }));
   const reopen = () => {
     const last = closed.current.pop();
@@ -190,13 +224,32 @@ export default function App() {
     [change],
   );
 
+  const saveBack = async ([copy, name, place]: [number, string, string]) => {
+    setCopies((c) => c.filter((x) => x[0] !== copy));
+    try {
+      const r = await runWork(`Saving ${name}`, (job) => api.saveBack(copy, job));
+      if (r.done) say(place === "archive" ? `"${name}" is saved in the archive.` : `"${name}" is saved.`, r.undoable > 0);
+    } catch (e) {
+      say(e);
+      setCopies((c) => [...c, [copy, name, place]]);
+    }
+  };
+  /** Away from places that are no longer there. */
+  const leave = (top: string) => tabs.forEach((t) => t.panes.forEach((p) => `${pathOf(p)}\\`.startsWith(top.endsWith("\\") ? top : `${top}\\`) && go(p.id, "")));
+  const eject = (drive: string) => (leave(drive), void api.eject(drive).then(loadHome, say));
+  const disconnect = async (c: Place) => {
+    if (!(await ask(`Remove ${c.name}?`, "VynK Files forgets this connection and its password. Nothing on the server or in the account is deleted.", "Remove"))) return;
+    leave(c.path);
+    void api.disconnect(c.name).then(loadHome, say);
+  };
+
   const here = tabs.find((t) => t.id === active)!;
   const pane = here.panes[here.focus];
   const herePath = pathOf(pane);
 
   const onKey = (e: KeyboardEvent) => {
     const k = e.key.toLowerCase();
-    if (settings || tool || closing || tabMenu) return;
+    if (busyDialog || tabMenu) return;
     if (k === "f2" && e.shiftKey && here.panes[1]) {
       e.preventDefault();
       return change(active, (t) => ({ ...t, comparing: !t.comparing }));
@@ -222,16 +275,29 @@ export default function App() {
     else if (!["r", "p", "g", "j"].includes(k)) return;
     e.preventDefault();
   };
+  const dropRef = useRef((_id: number, _at: [number, number]) => {});
+  dropRef.current = (id, at) => {
+    const tab = tabs.find((t) => t.id === id);
+    if (tab && tabs.length > 1) pullOut(tab, at);
+  };
   const keyRef = useRef(onKey);
   keyRef.current = onKey;
   useEffect(() => {
     const key = (e: KeyboardEvent) => keyRef.current(e);
+    // a tab let go outside the window gets a window of its own; the mouse is followed there while its button is down
+    const drop = (e: MouseEvent) => {
+      const out = e.clientX < 0 || e.clientY < 0 || e.clientX > innerWidth || e.clientY > innerHeight;
+      if (dragged.current !== null && out) dropRef.current(dragged.current, [Math.max(0, e.screenX - 120), Math.max(0, e.screenY - 16)]);
+      dragged.current = null;
+    };
+    window.addEventListener("mouseup", drop);
     const menu = (e: MouseEvent) => {
       if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
     };
     window.addEventListener("keydown", key);
     window.addEventListener("contextmenu", menu);
     return () => {
+      window.removeEventListener("mouseup", drop);
       window.removeEventListener("keydown", key);
       window.removeEventListener("contextmenu", menu);
     };
@@ -301,9 +367,34 @@ export default function App() {
         <h2>Folders</h2>
         {home.places.map((p) => side(p.path, p.name, <PlaceIcon kind={p.kind} />))}
         <h2>Drives</h2>
-        {home.drives.map((d) => side(d.path, d.name, <PlaceIcon kind={d.kind} />))}
-        {home.clouds.length > 0 && <h2>Cloud</h2>}
+        {home.drives.map((d) =>
+          home.discs.includes(d.path) ? (
+            <div key={d.path} className="smart">
+              {side(d.path, d.name, <PlaceIcon kind={d.kind} />)}
+              <button aria-label={`Eject ${d.name}`} title="Eject. The disc image file stays." onClick={() => eject(d.path)}>
+                <X size={14} />
+              </button>
+            </div>
+          ) : (
+            side(d.path, d.name, <PlaceIcon kind={d.kind} />)
+          ),
+        )}
+        {phones.length > 0 && <h2>Phones</h2>}
+        {phones.map((p) => side(p.path, p.name, <PlaceIcon kind={p.kind} />))}
+        <h2>Cloud and servers</h2>
         {home.clouds.map((c) => side(c.path, c.name, <PlaceIcon kind={c.kind} />))}
+        {home.remotes.map((c) => (
+          <div key={c.path} className="smart">
+            {side(c.path, c.name, <PlaceIcon kind={c.kind} />)}
+            <button aria-label={`Remove the connection ${c.name}`} title="Remove this connection. Nothing there is deleted." onClick={() => void disconnect(c)}>
+              <X size={14} />
+            </button>
+          </div>
+        ))}
+        <button className="side" onClick={() => setConnecting(true)}>
+          <CirclePlus size={17} />
+          <span>Add…</span>
+        </button>
         {smart.length > 0 && <h2>Smart folders</h2>}
         {smart.map((f) => (
           <div key={f.path} className="smart">
@@ -341,7 +432,7 @@ export default function App() {
                 key={p.id}
                 tab={p.id}
                 visible={t.id === active}
-                active={t.id === active && i === t.focus && !settings && !tool && !closing}
+                active={t.id === active && i === t.focus && !busyDialog}
                 other={t.panes[1 - i] ? { id: t.panes[1 - i].id, path: pathOf(t.panes[1 - i]) } : null}
                 path={pathOf(p)}
                 canBack={p.at > 0}
@@ -354,6 +445,7 @@ export default function App() {
                 comparing={!!t.comparing && !!t.panes[1]}
                 compare={() => change(t.id, (x) => ({ ...x, comparing: !x.comparing }))}
                 say={say}
+                ask={ask}
                 isSaved={smart.some((f) => f.path === pathOf(p))}
                 saveSearch={(name) => keepSmart([...smart, { name, path: pathOf(p) }])}
                 openSettings={() => setSettings(true)}
@@ -373,6 +465,7 @@ export default function App() {
           list={[
             [tabMenu.tab.pinned ? "Unpin" : "Pin", "", () => pin(tabMenu.tab)],
             ["Open another like this", "", () => add({ ...back(keep(tabMenu.tab)), pinned: false })],
+            ...(tabs.length > 1 ? [["Move to a new window", "", () => pullOut(tabMenu.tab, null)] as [string, string, () => unknown]] : []),
             ["Reopen closed tab", "Ctrl+Shift+T", reopen],
             null,
             ["Close", "Ctrl+W", () => closeTab(tabMenu.tab)],
@@ -383,6 +476,30 @@ export default function App() {
       {settings && <Settings close={() => setSettings(false)} say={say} />}
       {tool?.kind === "space" && <Space path={tool.path} drives={home.drives} close={() => setTool(null)} say={say} go={(p) => (setTool(null), go(pane.id, p))} />}
       {tool?.kind === "duplicates" && <Duplicates path={tool.path} close={() => setTool(null)} say={say} go={(p) => (setTool(null), go(pane.id, p))} />}
+      {connecting && <Connect close={() => setConnecting(false)} work={runWork} done={(p) => (setConnecting(false), loadHome(), go(pane.id, p))} />}
+      {question && (
+        <div className="veil peek" onKeyDown={(e) => e.key === "Escape" && question.answer(false)}>
+          <div className="dialog" role="alertdialog" aria-label={question.title}>
+            <Heading text={question.title} />
+            <p>{question.text}</p>
+            <div className="end">
+              <button className="plain" autoFocus onClick={() => question.answer(false)}>Cancel</button>
+              <button className="plain bad" onClick={() => question.answer(true)}>{question.yes}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {copies.length > 0 && (
+        <div className="copies" role="status">
+          {copies.map((c) => (
+            <div key={c[0]}>
+              <span>You changed “{c[1]}”.</span>
+              <button className="go" onClick={() => void saveBack(c)}>{c[2] === "archive" ? "Save it in the archive" : "Save it back"}</button>
+              <button className="plain" onClick={() => setCopies((l) => l.filter((x) => x !== c))}>Not now</button>
+            </div>
+          ))}
+        </div>
+      )}
       {closing && (
         <div className="veil peek">
           <div className="dialog" role="alertdialog" aria-label="Still working">

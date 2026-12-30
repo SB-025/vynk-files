@@ -14,6 +14,7 @@ use serde::Serialize;
 use crate::entry::Entry;
 use crate::index::Index;
 use crate::listing::{ListError, list_dir};
+use crate::away;
 use crate::packed;
 use crate::tags;
 use crate::paths::verbatim;
@@ -36,6 +37,8 @@ pub struct Status {
     pub limited: bool,
     /// The archive that this is in, if any.
     pub packed: Option<String>,
+    /// The connection or phone that this is on, if any: the path to the top of it.
+    pub far: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -130,6 +133,7 @@ impl Session {
             path: i.search.clone().unwrap_or_else(|| i.path.to_string_lossy().into_owned()),
             limited: i.limited,
             packed: i.packed.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            far: away::far(&i.path).map(|p| p.to_string_lossy().into_owned()),
             version: i.version,
             count: i.view.len(),
             total: i.entries.len(),
@@ -161,7 +165,11 @@ impl Session {
         };
         (self.notify)(status);
         // watching starts before reading, so a change in between is not missed
-        self.watch(path, packed.as_deref().and_then(Path::parent).unwrap_or(path));
+        if away::far(path).is_some() {
+            *self.watcher.lock() = None; // nobody tells what changes there; F5 does
+        } else {
+            self.watch(path, packed.as_deref().and_then(Path::parent).unwrap_or(path));
+        }
         self.load(false);
     }
 
@@ -315,9 +323,8 @@ impl Session {
                 e.id = first + k as u32;
             }
         };
-        let result = if let Some((file, inside)) = packed::split(&path) {
-            let read = packed::open(&file).map_err(|e| e.to_string());
-            read.and_then(|p| p.list(&inside).ok_or_else(|| "This folder isn't in the archive any more.".into())).map(|mut list| {
+        let result = if let Some(read) = away::list(&path) {
+            read.map(|mut list| {
                 number(&mut list);
                 all = list;
             })

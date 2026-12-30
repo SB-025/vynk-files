@@ -314,3 +314,11 @@ i.dot { width: 9px; height: 9px; }
 .about b { color: var(--text); }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--soft); font-size: 12px; }
 .legend em { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; background: var(--k); }
+
+/* saved copies, connections */
+.copies { position: fixed; right: 18px; bottom: 70px; z-index: 30; display: grid; gap: 8px; }
+.copies > div { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: 0 8px 30px #0008; }
+.copies .go { padding: 6px 14px; border-radius: 7px; background: var(--accent); color: var(--panel); font-weight: 600; }
+.dialog .tick { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.identity { margin: 4px 0 10px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 9px; }
+.identity pre { margin: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

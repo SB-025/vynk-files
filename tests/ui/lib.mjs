@@ -11,14 +11,15 @@ export async function run(name, port, prepare, body, args = () => []) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `vynk-ui-${name}-`));
   const home = path.join(dir, "home");
   for (const f of ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"]) fs.mkdirSync(path.join(home, f), { recursive: true });
-  prepare(home);
+  // it may return more settings for the program
+  const more = await prepare(home);
   let bad = 0;
   let browser;
   const ok = (what, good, more = "") => {
     console.log(`[${name}] ${good ? "ok  " : "FAIL"} ${what} ${more}`);
     if (!good) bad++;
   };
-  const env = { ...process.env, VYNK_HOME: home, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, WEBVIEW2_USER_DATA_FOLDER: path.join(dir, "profile") };
+  const env = { ...process.env, ...more, VYNK_HOME: home, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, WEBVIEW2_USER_DATA_FOLDER: path.join(dir, "profile") };
   const app = spawn(exe, args(home), { env });
   try {
     for (let i = 0; i < 150; i++) {
@@ -52,7 +53,10 @@ export async function run(name, port, prepare, body, args = () => []) {
       await p.keyboard.press("Control+l");
       await p.locator("input.address").fill(to);
       await p.keyboard.press("Enter");
-      await until(async () => (await act.locator(".row, .empty").count()) > 0);
+      // the rows of the folder before stay for a moment
+      const last = to.split(/[\\/]/).filter(Boolean).at(-1).toLowerCase();
+      await until(async () => (await act.locator(".list").getAttribute("aria-label", { timeout: 500 }).catch(() => ""))?.toLowerCase() === `files in ${last}`);
+      await until(async () => (await act.locator(".row, .empty").count()) > 0 && !/Reading/.test(await foot()));
     };
     const search = async (text) => {
       await p.locator(".sidebar .side").first().click();

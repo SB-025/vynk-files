@@ -58,7 +58,7 @@ struct Member {
 }
 
 #[derive(PartialEq, Clone, Copy)]
-struct Stamp(u64, i64);
+pub(crate) struct Stamp(pub u64, pub i64);
 
 /// An archive whose list of contents was read.
 pub struct Packed {
@@ -68,13 +68,16 @@ pub struct Packed {
     /// The member's name in the archive, for each of `members`.
     names: Vec<String>,
     password: Option<String>,
+    secret: bool,
+    /// It holds links, which are neither shown nor taken out.
+    pub(crate) links: bool,
 }
 
 /// The archives looked into last, and the passwords given, for as long as the program runs.
 static OPEN: Mutex<Vec<Arc<Packed>>> = Mutex::new(Vec::new());
 static PASSWORDS: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
 
-fn stamp(file: &Path) -> Res<Stamp> {
+pub(crate) fn stamp(file: &Path) -> Res<Stamp> {
     let m = std::fs::metadata(verbatim(file)).map_err(|_| no("This archive doesn't exist any more, or was moved."))?;
     Ok(Stamp(m.len(), millis(&m)))
 }
@@ -118,6 +121,14 @@ fn dos(t: u32) -> Option<SystemTime> {
     Some(Local.from_local_datetime(&day.and_hms_opt(t >> 11, t >> 5 & 63, (t & 31) * 2)?).earliest()?.into())
 }
 
+/// Reads through a new archive without keeping it in mind.
+pub(crate) fn check(file: &Path) -> Res<()> {
+    let r = open(file).map(|_| ());
+    OPEN.lock().retain(|o| o.file != file);
+    // a new one keeps the password of the old
+    if matches!(r, Err(ZipError::Locked)) { Ok(()) } else { r }
+}
+
 /// Reads what is in an archive, or remembers it. Asks for a password with [`ZipError::Locked`] when even the names are secret.
 pub fn open(file: &Path) -> Res<Arc<Packed>> {
     let stamp = stamp(file)?;
@@ -125,7 +136,8 @@ pub fn open(file: &Path) -> Res<Arc<Packed>> {
     if let Some(p) = OPEN.lock().iter().find(|p| p.file == file && p.stamp == stamp && p.password == password) {
         return Ok(p.clone());
     }
-    let (mut members, mut names) = (Vec::new(), Vec::new());
+    let (mut members, mut names, mut secret) = (Vec::new(), Vec::new(), false);
+    let mut links = false;
     let mut add = |name: String, dir: bool, size: u64, modified: Option<SystemTime>| {
         let path = inside(&name).ok_or_else(|| no("This archive holds paths that lead outside its folder, so it wasn't opened. It may be harmful."))?;
         members.push(Member { path, dir, size, modified });
@@ -138,6 +150,7 @@ pub fn open(file: &Path) -> Res<Arc<Packed>> {
             let kind = e.header().entry_type();
             let name = String::from_utf8_lossy(&e.path_bytes()).into_owned();
             // links could lead anywhere
+            links |= kind.is_symlink() || kind.is_hard_link();
             if (kind.is_file() || kind.is_dir()) && !matches!(name.as_str(), "." | "./") {
                 let at = e.header().mtime().ok().map(|s| SystemTime::UNIX_EPOCH + Duration::from_secs(s.min(1 << 40)));
                 add(name, kind.is_dir(), e.size(), at)?;
@@ -145,11 +158,13 @@ pub fn open(file: &Path) -> Res<Arc<Packed>> {
         }
     } else {
         let a = rarchive::Archive::open_with_password(verbatim(file), password.as_deref()).map_err(translate)?;
+        secret = a.needs_password();
+        links = a.entries().iter().any(|e| e.is_link);
         for e in a.entries().iter().filter(|e| !e.is_link) {
             add(e.name.clone(), e.is_dir, e.size, e.mtime.or_else(|| e.dos_time.and_then(dos)))?;
         }
     }
-    let p = Arc::new(Packed { file: file.into(), stamp, members, names, password });
+    let p = Arc::new(Packed { file: file.into(), stamp, members, names, password, secret, links });
     let mut open = OPEN.lock();
     open.retain(|o| o.file != file);
     open.push(p.clone());
@@ -174,6 +189,11 @@ pub fn unlock(file: &Path, password: &str) -> Res<()> {
 }
 
 impl Packed {
+    /// Whether something in it is protected by a password.
+    pub fn secret(&self) -> bool {
+        self.secret || self.password.is_some()
+    }
+
     /// What is in the folder `dir` of the archive. None when there is no such folder.
     pub fn list(&self, dir: &Path) -> Option<Vec<Entry>> {
         let (mut out, mut at) = (Vec::<Entry>::new(), HashMap::<String, usize>::new());
@@ -448,65 +468,19 @@ fn room() -> PathBuf {
     places::practice().map_or_else(|| std::env::temp_dir().join("VynK Files"), |p| p.join("data").join("unpacked"))
 }
 
-/// Takes items out into a folder for passing use, for opening them or handing them on. All are in one archive folder.
-/// The same ones are still there the next time, while the archive stays as it is.
-pub fn borrow(paths: &[PathBuf], progress: Progress) -> Res<Vec<PathBuf>> {
-    type Lent = (Vec<PathBuf>, Stamp, Vec<PathBuf>);
-    static LENT: Mutex<Vec<Lent>> = Mutex::new(Vec::new());
+/// Whether a file lies among the copies we made, which are removed some days later.
+pub fn is_ours(p: &Path) -> bool {
+    p.starts_with(room())
+}
+
+/// A new, empty folder of our own for passing use.
+pub(crate) fn new_room() -> Res<PathBuf> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    let (file, _) = paths.first().and_then(|p| split(p)).ok_or_else(|| no("This archive doesn't exist any more, or was moved."))?;
-    let items: Vec<PathBuf> = paths.iter().filter_map(|p| p.strip_prefix(&file).ok().map(Into::into)).collect();
-    let now = stamp(&file)?;
-    if let Some((.., at)) = LENT.lock().iter().find(|(p, s, at)| p == paths && *s == now && at.iter().all(|a| a.exists())) {
-        return Ok(at.clone());
-    }
-    let packed = open(&file)?;
     let to = room().join(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     // left by a program that had the same number
     let _ = std::fs::remove_dir_all(&to);
     std::fs::create_dir_all(&to).map_err(|e| no(format!("Can't write here: {e}")))?;
-    let r = packed.take_out(&items, &to, progress);
-    if r.is_err() {
-        let _ = std::fs::remove_dir_all(&to);
-    }
-    if let Ok(at) = &r {
-        let mut lent = LENT.lock();
-        lent.retain(|(p, ..)| p != paths);
-        lent.push((paths.to_vec(), now, at.clone()));
-        if lent.len() > 50 {
-            lent.remove(0);
-        }
-    }
-    r
-}
-
-/// One file for a look at it. The same one again while the archive stays as it is. Marked as read-only: a change would not
-/// get back into the archive, and so the program that opens it says so.
-pub fn look(path: &Path, progress: Progress) -> Res<PathBuf> {
-    static SEEN: Mutex<Vec<(PathBuf, Stamp, PathBuf)>> = Mutex::new(Vec::new());
-    let (file, _) = split(path).ok_or_else(|| no("This archive doesn't exist any more, or was moved."))?;
-    let now = stamp(&file)?;
-    // held all along, so two requests for one file don't unpack it twice
-    let mut seen = SEEN.lock();
-    if let Some((.., at)) = seen.iter().find(|(p, s, at)| p == path && *s == now && at.is_file()) {
-        return Ok(at.clone());
-    }
-    let at = borrow(&[path.into()], progress)?.remove(0);
-    if at.is_dir() {
-        return Err(no("This is a folder."));
-    }
-    if let Ok(m) = std::fs::metadata(&at) {
-        let mut p = m.permissions();
-        p.set_readonly(true);
-        let _ = std::fs::set_permissions(&at, p);
-    }
-    seen.push((path.into(), now, at.clone()));
-    Ok(at)
-}
-
-/// Items as real files: those in an archive are taken out first.
-pub fn real(paths: Vec<PathBuf>, progress: Progress) -> Res<Vec<PathBuf>> {
-    if paths.first().is_some_and(|p| within(p)) { borrow(&paths, progress) } else { Ok(paths) }
+    Ok(to)
 }
 
 /// Removes what was taken out days ago.
@@ -520,6 +494,7 @@ pub fn tidy() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::away::borrow;
     use std::fs;
     use std::process::Command;
 

@@ -27,6 +27,10 @@ pub struct Report {
 }
 
 impl Report {
+    pub fn of(pairs: Vec<(PathBuf, PathBuf)>) -> Self {
+        Self { pairs, ..Self::default() }
+    }
+
     /// Items inside a folder that went as a whole come along with it.
     pub(crate) fn tidy(mut self) -> Self {
         let whole: HashSet<PathBuf> = self.pairs.iter().map(|(from, _)| from.clone()).collect();
@@ -157,6 +161,8 @@ pub enum Kind {
     NewFolder,
     /// A zip file, or a folder unpacked from one.
     Made,
+    /// An archive that was changed: where it is, and where the one before it lies in the Recycle Bin.
+    Edit,
 }
 
 #[derive(Debug)]
@@ -222,13 +228,15 @@ impl History {
         } else {
             // backwards: what was moved last may stand in the way of what was moved first
             for (from, to) in step.pairs.into_iter().rev() {
+                let mut swapped = None;
                 let r = match step.kind {
                     Kind::NewFolder => std::fs::remove_dir(verbatim(&to)).map_err(|_| OpError::Refused("The new folder isn't empty any more, so it was kept.".into())),
                     Kind::Recycle => restore(&from, &to, ui),
+                    Kind::Edit => swap(&from, &to, ui).map(|now| swapped = Some(now)),
                     _ => put_back(&from, &to, ui),
                 };
                 match r {
-                    Ok(()) => again.push((from, to)),
+                    Ok(()) => again.push((from, swapped.unwrap_or(to))),
                     Err(e) => {
                         first_error.get_or_insert(e);
                         left.push((from, to));
@@ -260,6 +268,7 @@ impl History {
             Kind::Rename => "Undid the rename.".into(),
             Kind::Recycle => format!("Restored {}.", things(done)),
             Kind::NewFolder => "Removed the new folder.".into(),
+            Kind::Edit => "The archive is as it was before.".into(),
         })
     }
 
@@ -282,14 +291,16 @@ impl History {
             }
         } else {
             for (from, to) in step.pairs {
+                let mut swapped = None;
                 let r = match step.kind {
                     Kind::Copy | Kind::Made => restore(&from, &to, ui),
                     Kind::NewFolder => std::fs::create_dir(verbatim(&to)).map_err(OpError::from),
+                    Kind::Edit => swap(&from, &to, ui).map(|now| swapped = Some(now)),
                     _ => put_back(&to, &from, ui),
                 };
                 match r {
                     Ok(()) if matches!(step.kind, Kind::Copy | Kind::Made) => done.push((from.clone(), from)),
-                    Ok(()) => done.push((from, to)),
+                    Ok(()) => done.push((from, swapped.unwrap_or(to))),
                     Err(e) => {
                         first_error.get_or_insert(e);
                         left.push((from, to));
@@ -315,6 +326,7 @@ impl History {
             Kind::Rename => format!("Renamed {} again.", things(n)),
             Kind::Recycle => format!("Moved {} to the Recycle Bin again.", things(n)),
             Kind::NewFolder => "Made the folder again.".into(),
+            Kind::Edit => "Changed the archive again.".into(),
         })
     }
 }
@@ -338,6 +350,24 @@ pub(crate) fn put_back(from: &Path, to: &Path, ui: Ui) -> Result<(), OpError> {
         Err(e) if e.code() == ERROR_NOT_SAME_DEVICE.to_hresult() || e.code() == ERROR_ACCESS_DENIED.to_hresult() => ops::move_as(to, dir, &name, ui),
         Err(e) => Err(e.into()),
     }
+}
+
+/// A file and the one before it in the Recycle Bin change places. Returns where the file went.
+fn swap(file: &Path, before: &Path, ui: Ui) -> Result<PathBuf, OpError> {
+    if !exists(before) {
+        return Err(OpError::Refused("The earlier one isn't in the Recycle Bin any more.".into()));
+    }
+    let (report, result) = ops::recycle(&[file.to_path_buf()], ui);
+    let now = report.pairs.first().map(|p| p.1.clone());
+    if let (Err(e), None) = (result, &now) {
+        return Err(e);
+    }
+    let r = restore(file, before, ui);
+    if let (Err(_), Some(now)) = (&r, &now) {
+        let _ = restore(file, now, ui);
+    }
+    r?;
+    now.ok_or_else(|| OpError::Refused("The earlier archive is back.".into()))
 }
 
 /// From the Recycle Bin: the item is `$R...` there, beside a small `$I...` that says where it came from.

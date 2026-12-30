@@ -1,6 +1,7 @@
 //! The VynK Files engine: everything that touches the disk or Windows. It knows nothing about the interface.
 //! Functions here block, so call them from a worker thread.
 pub mod archive;
+pub mod away;
 pub mod ask;
 pub mod brain;
 pub mod clipboard;
@@ -10,16 +11,20 @@ pub mod disk;
 pub mod entry;
 pub mod extract;
 pub mod index;
+pub mod iso;
 mod kinds;
 pub mod library;
 pub mod listing;
 pub mod ops;
 pub mod packed;
 pub mod paths;
+pub mod phone;
 pub mod places;
 pub mod preview;
 pub mod recent;
 pub mod renames;
+pub mod remote;
+pub mod repack;
 pub mod search;
 pub mod session;
 pub mod shell;

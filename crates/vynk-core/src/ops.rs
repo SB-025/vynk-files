@@ -70,7 +70,7 @@ fn item(p: &Path) -> Result<IShellItem, OpError> {
 /// What was done is reported even when the operation failed or was cancelled halfway.
 type Done = (Report, Result<(), OpError>);
 
-fn perform(ui: Ui, flags: FILEOPERATION_FLAGS, fill: impl FnOnce(&IFileOperation) -> Result<(), OpError> + Send) -> Done {
+pub(crate) fn perform(ui: Ui, flags: FILEOPERATION_FLAGS, fill: impl FnOnce(&IFileOperation) -> Result<(), OpError> + Send) -> Done {
     let report = Arc::new(Mutex::new(Report::default()));
     let shared = report.clone();
     let result = on_shell_thread(move || unsafe {

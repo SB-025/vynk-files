@@ -31,14 +31,18 @@ Rules that keep it fast and safe:
 
 - Undo works from Windows' own report of what happened. It never overwrites and never deletes for good.
 - Smart search and file history are off until the user turns them on. What they store stays in `%LOCALAPPDATA%\com.vynk.files\library`.
+- An archive is changed by making a new one beside it and reading that through; the old one goes to the Recycle Bin.
+- Servers and cloud accounts go through [rclone](https://rclone.org) (MIT), fetched when it is first needed and checked against a fixed checksum. Passwords are encrypted with a key that Windows protects for this user.
 - Documents are read in a helper process (the same program with `--helper`), so a broken file can't take the app down.
+
+The UI tests of servers, and the engine's, run only when `VYNK_RCLONE` names an rclone.exe. `cargo test -p vynk-core -- --ignored` tests the download of it.
 
 To try things without touching your own files, set `VYNK_HOME` to a folder that holds `Desktop`, `Documents` and so on.
 
 ## What it does
 
 Tabs, two panes, previews (Space), picture view, undo (Ctrl+Z), redo (Ctrl+Y), instant search in names on the whole PC, renaming many items at once, colour tags, comparing two folders, a details panel, tabs that come back and can be pinned, pasting copied text or pictures as files, search in the text and
-meaning of documents, photos and scans, searches like "pdfs from last month", smart folders, previous versions, recent files in the search box, favourites, zip, 7z, rar and tar files that open like folders (with passwords; read only), making zip files, converting pictures, sound and films, OneDrive, Dropbox and other cloud folders in the sidebar, opening folders instead of File Explorer (once installed),
+meaning of documents, photos and scans, searches like "pdfs from last month", smart folders, previous versions, recent files in the search box, favourites, zip, 7z, rar and tar files that open like folders (with passwords) and, except for rar, can be changed, disc images as drives, SFTP and FTP servers, Google Drive, OneDrive and Dropbox accounts, phones on a cable, tabs that move into windows of their own, making zip files, converting pictures, sound and films, OneDrive, Dropbox and other cloud folders in the sidebar, opening folders instead of File Explorer (once installed),
 what takes up disk space (by folder, by file type and as a map), duplicate files, a black and orange look with animated headings (light too).
 The headings use the Outfit font (SIL Open Font License 1.1).
 

@@ -26,6 +26,11 @@ export function ext(name: string): string {
 /** Files that open like folders. */
 export const isArchive = (name: string) => /.\.(zip|7z|rar|tar|tgz|tzst|tar\.(gz|zst))$/i.test(name);
 
+/** On a server, in a cloud account or on a phone. */
+export const isFar = (path: string) => /^\\\\vynk\.(remote|phone)\\/i.test(path);
+/** Not a plain folder on the disk. */
+export const isPlace = (path: string) => isFar(path) || path.split("\\").some(isArchive);
+
 const convertible: [RegExp, [string, string][]][] = [
   [/\.(png|jpe?g|jfif|gif|webp|bmp|tiff?|heic|heif|avif|ico|cr2|nef|arw|dng)$/i, [["jpg", "JPG picture"], ["png", "PNG picture"], ["tiff", "TIFF picture"]]],
   [/\.(mp3|wav|flac|m4a|aac|wma)$/i, [["mp3", "MP3 sound"], ["m4a", "M4A sound"], ["wav", "WAV sound"]]],
@@ -39,7 +44,7 @@ export function crumbs(path: string): { name: string; path: string }[] {
   const share = path.startsWith("\\\\");
   const parts = path.split("\\").filter(Boolean);
   const top = share ? `\\\\${parts.slice(0, 2).join("\\")}` : `${parts[0]}\\`;
-  const out = [{ name: share ? top : parts[0], path: top }];
+  const out = [{ name: isFar(path) ? parts[1] : share ? top : parts[0], path: top }];
   for (const name of parts.slice(share ? 2 : 1)) {
     const last = out[out.length - 1].path;
     out.push({ name, path: last.endsWith("\\") ? last + name : `${last}\\${name}` });

@@ -3,9 +3,9 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Columns2, GitCompareArrows, Info, Eye, EyeOff, FolderPlus, LayoutGrid, List, RotateCw, Search, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { Say, Tool, Work } from "./App";
+import type { Ask, Say, Tool, Work } from "./App";
 import { api, type Difference, type HomeInfo, type Outcome, type Row, type SortKey, type Status, type ViewSpec } from "./api";
-import { count, crumbs, ext, formsFor, isArchive, items, join, parent, parseSearch, searchPath, size, title, when } from "./format";
+import { count, crumbs, ext, formsFor, isArchive, isFar, isPlace, items, join, parent, parseSearch, searchPath, size, title, when } from "./format";
 import Home from "./Home";
 import Rename from "./Rename";
 import Details from "./Details";
@@ -19,7 +19,7 @@ const ROW = 32;
 const PAGE = 200;
 /** A tile of the picture view. */
 const TILE = { width: 132, height: 142 };
-const EMPTY: Status = { tab: 0, path: "", version: 0, count: 0, total: 0, loading: false, error: null, limited: false, packed: null };
+const EMPTY: Status = { tab: 0, path: "", version: 0, count: 0, total: 0, loading: false, error: null, limited: false, packed: null, far: null };
 
 /** The pane whose files are being dragged: a drop back into this window moves instead of copies. */
 let draggingFrom: number | null = null;
@@ -56,6 +56,7 @@ type Props = {
   comparing: boolean;
   compare: () => void;
   say: Say;
+  ask: Ask;
   isSaved: boolean;
   saveSearch: (name: string) => void;
   openSettings: () => void;
@@ -65,7 +66,7 @@ type Props = {
   work: Work;
 };
 
-export default function Browser({ tab, visible, active, other, path, canBack, canForward, home, go, openTab, focusPane, split, comparing, compare, say, isSaved, saveSearch, openSettings, favourites, toggleFavourite, openTool, work }: Props) {
+export default function Browser({ tab, visible, active, other, path, canBack, canForward, home, go, openTab, focusPane, split, comparing, compare, say, ask, isSaved, saveSearch, openSettings, favourites, toggleFavourite, openTool, work }: Props) {
   const [status, setStatus] = useState<Status>(EMPTY);
   const search = useMemo(() => parseSearch(path), [path]);
   /** What is in the search box. In a folder it filters at once; Enter looks in subfolders too. */
@@ -284,6 +285,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
   const operate = (f: () => Promise<Outcome>, what?: string) =>
     attempt(async () => {
       const r = await f();
+      if (r.kept) return say("Copied. The originals are still where they were.", r.undoable > 0);
       const n = `${count(r.undoable)} ${r.undoable === 1 ? "item" : "items"}`;
       if (r.lost) say(`${count(r.lost)} ${r.lost === 1 ? "item" : "items"} can't be undone: replaced a file, joined a folder or deleted for good.`);
       else if (what && r.undoable) say(what.replace("#", n), true);
@@ -302,12 +304,20 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     }
   };
   const packed = path === status.path ? status.packed : null;
-  /** What is in an archive is taken out before it can be used. False when that was cancelled. */
-  const fetched = async (ids: number[], look = false) => !packed || !!(await secured(null, title(packed), () => work("Unpacking", (job) => api.fetch(tab, ids, look, job))));
+  const far = path === status.path ? status.far : isFar(path) ? path : null;
+  /** Not a folder on the disk: an archive, a connection or a phone. */
+  const away = packed ?? far;
+  /** Nothing in a RAR can be changed. */
+  const fixed = !!packed && /\.rar$/i.test(packed);
+  /** What isn't on the disk is brought there before it can be used. False when that was cancelled. */
+  const fetched = async (ids: number[], look = false) => !away || !!(await secured(null, title(away), () => work(packed ? "Unpacking" : "Downloading", (job) => api.fetch(tab, ids, look, job))));
+  /** A change, with its progress where Windows doesn't show it. */
+  const changing = <T,>(label: string, where: boolean, f: (job: number) => Promise<T>) => (where ? work(label, f) : f(0));
+  const inArchive = packed ? `Changing ${title(packed)}` : "Working";
   const chosen = () => [...selection.current.ids];
   const fullPath = (row: Row) => join(row.folder ?? path, row.name);
   const openRow = (row: Row) => {
-    if (row.dir || (!packed && isArchive(row.name))) return go(tab, fullPath(row));
+    if (row.dir || (!away && isArchive(row.name))) return go(tab, fullPath(row));
     void attempt(async () => {
       if (!(await fetched([row.id], true))) return;
       const inner = await api.openFile(tab, row.id);
@@ -347,16 +357,22 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     },
     copy: () => chosen().length && attempt(async () => (await fetched(chosen())) && api.copy(tab, chosen(), "copy")),
     cut: () => chosen().length && attempt(() => api.copy(tab, chosen(), "move")),
-    paste: () => operate(() => api.paste(tab)),
+    paste: () => operate(() => changing(packed ? inArchive : "Copying", !!away, (job) => api.paste(tab, job)), packed ? "Added to the archive." : undefined),
     duplicate: () => !search && chosen().length && operate(() => api.duplicate(tab, chosen()), "Copied #."),
     tag: (colour: string | null) =>
       chosen().length && attempt(async () => {
         await api.setTag(tab, chosen(), colour);
         if (search?.text.startsWith("tag:")) await act.refresh();
       }),
-    recycle: () => chosen().length && operate(() => api.recycle(tab, chosen()), "Moved # to the Recycle Bin."),
-    copyOver: () => other && chosen().length && operate(async () => ((await fetched(chosen())) ? api.sendTo(tab, chosen(), other.id, "copy") : { done: false, undoable: 0, lost: 0 }), `Copied # to ${title(other.path)}.`),
-    moveOver: () => other && chosen().length && operate(() => api.sendTo(tab, chosen(), other.id, "move"), `Moved # to ${title(other.path)}.`),
+    recycle: async () => {
+      const ids = chosen();
+      if (!ids.length) return;
+      const what = ids.length === 1 ? `“${rowOf(ids[0])?.name ?? "this"}”` : items(ids.length);
+      if (far && !(await ask(`Delete ${what}?`, `There is no Recycle Bin on ${title(far)}. This can’t be undone.`, "Delete for good"))) return;
+      await operate(() => changing(packed ? inArchive : "Deleting", !!away, (job) => api.recycle(tab, ids, job)), packed ? "Deleted from the archive." : "Moved # to the Recycle Bin.");
+    },
+    copyOver: () => other && chosen().length && operate(async () => ((await fetched(chosen())) ? changing(`Copying to ${title(other.path)}`, isPlace(other.path), (job) => api.sendTo(tab, chosen(), other.id, "copy", job)) : { done: false, undoable: 0, lost: 0, kept: false }), isPlace(other.path) ? `Copied to ${title(other.path)}.` : `Copied # to ${title(other.path)}.`),
+    moveOver: () => other && chosen().length && operate(() => changing(`Copying to ${title(other.path)}`, isPlace(other.path), (job) => api.sendTo(tab, chosen(), other.id, "move", job)), `Moved # to ${title(other.path)}.`),
     versions: () => {
       const row = chosen().length === 1 ? rowOf(chosen()[0]) : undefined;
       if (row && !row.dir) setPast(row);
@@ -372,10 +388,10 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     unzip: () => makeZip(true),
     preview: async () => {
       const id = selection.current.focusId;
-      if (!peek && id !== null && packed && (rowOf(id)?.dir || !(await fetched([id], true)))) return;
+      if (!peek && id !== null && away && (rowOf(id)?.dir || !(await fetched([id], true)))) return;
       setPeek((on) => !on && id !== null);
     },
-    rename: () => (chosen().length === 1 ? setRenaming(chosen()[0]) : chosen().length > 1 && setRenames(chosen())),
+    rename: () => (chosen().length === 1 ? setRenaming(chosen()[0]) : chosen().length > 1 && (away ? say("Here, items are renamed one at a time.") : setRenames(chosen()))),
     location: () => {
       const row = chosen().length === 1 ? rowOf(chosen()[0]) : undefined;
       if (!row?.folder) return;
@@ -384,7 +400,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     },
     newFolder: () =>
       !search && attempt(async () => {
-        const name = await api.newFolder(tab);
+        const name = await changing(inArchive, !!away, (job) => api.newFolder(tab, job));
         const found = await api.locate(tab, name);
         if (found) {
           pickOnly(...found);
@@ -403,17 +419,19 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     attempt(async () => {
       const word = text.toLowerCase();
       const base = search ? search.base : path;
+      if (far && !(await api.resolve(base, text))) return say("Searching in subfolders works only on this PC. Here you can filter the open folder.");
       const place = base ? undefined : [...home.places, ...home.drives].find((p) => p.name.toLowerCase() === word);
       const to = place?.path ?? (await api.resolve(base, text));
       go(tab, to ?? searchPath(base, text));
     });
-  const searchDeep = () => text.trim() && go(tab, searchPath(search ? search.base : path, text.trim()));
+  const searchDeep = () => text.trim() && !far && go(tab, searchPath(search ? search.base : path, text.trim()));
   const finishRename = (row: Row, name: string | null) => {
     setRenaming(null);
     scroller.current?.focus();
     if (name === null || name === row.name) return;
     void attempt(async () => {
-      if (!(await api.rename(tab, row.id, name)).undoable || search) return;
+      const r = await changing(inArchive, !!away, (job) => api.rename(tab, row.id, name, job));
+      if (!(r.undoable || (far && r.done)) || search) return;
       const found = await api.locate(tab, name);
       if (found) pickOnly(...found);
       else pending.current = { name };
@@ -539,13 +557,17 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     const move = (m: MouseEvent) => {
       if (Math.hypot(m.clientX - x, m.clientY - y) < 6) return;
       stop();
-      if (!packed) draggingFrom = tab; // out of an archive it is always a copy
+      if (!away) draggingFrom = tab; // from elsewhere it is always a copy
       void attempt(async () => (await fetched(ids)) && api.dragOut(tab, ids)).then(() => setTimeout(() => (draggingFrom = null), 300));
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
   };
 
+  const dropped = useRef((_files: string[], _folder: number | null) => {});
+  dropped.current = (files, folder) => {
+    void operate(() => changing(packed ? inArchive : "Copying", !!away, (job) => api.dropFiles(tab, files, folder, draggingFrom !== null, job)), packed ? "Added to the archive." : undefined);
+  };
   useEffect(() => {
     if (!visible || !path) return;
     const under = (p: { x: number; y: number }) => {
@@ -561,7 +583,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       const target = under(p.position);
       if (p.type !== "drop") return setDrop((d) => (d?.id === target?.id && d?.name === target?.name ? d : target));
       setDrop(null);
-      if (target && p.paths.length) api.dropFiles(tab, p.paths, target.id, draggingFrom !== null).catch(say);
+      if (target && p.paths.length) dropped.current(p.paths, target.id);
     });
     return () => void off.then((f) => f());
   }, [visible, tab, path, say]);
@@ -631,7 +653,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
         {path && searchBox}
         {path && (
           <>
-            <button className="icon" aria-label="New folder" disabled={!!search || !!packed} title="New folder (Ctrl+Shift+N)" onClick={act.newFolder}><FolderPlus size={17} /></button>
+            <button className="icon" aria-label="New folder" disabled={!!search || fixed} title="New folder (Ctrl+Shift+N)" onClick={act.newFolder}><FolderPlus size={17} /></button>
             <button className="icon" aria-label="Show hidden items" aria-pressed={spec.showHidden} title={spec.showHidden ? "Hide hidden items" : "Show hidden items"} onClick={() => changeView({ showHidden: !spec.showHidden })}>
               {spec.showHidden ? <Eye size={17} /> : <EyeOff size={17} />}
             </button>
@@ -666,7 +688,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
           {spec.filter && (
             <div className="deeper">
               Showing matches in this folder only.
-              <button onClick={searchDeep}>Search subfolders too (Enter)</button>
+              {!far && <button onClick={searchDeep}>Search subfolders too (Enter)</button>}
             </div>
           )}
           {search && (
@@ -728,7 +750,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
                         onDoubleClick={() => renaming !== row.id && openRow(row)}
                       >
                         <span className="name">
-                          <Thumb plain={!!packed} tab={tab} row={row} px={tiles ? 88 : 20} />
+                          <Thumb plain={!!away} tab={tab} row={row} px={tiles ? 88 : 20} />
                           {renaming === row.id ? <RenameBox row={row} done={(n) => finishRename(row, n)} /> : <span>{row.name}</span>}
                           {row.tag && <i className={`dot t-${row.tag}`} title={`Tagged ${row.tag}`} />}
                           {marks.has(row.id) && marks.get(row.id) !== "same" && <em className={`mark m-${marks.get(row.id)}`}>{{ only: "only here", newer: "newer", older: "older", differs: "different", same: "" }[marks.get(row.id)!]}</em>}
@@ -768,7 +790,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
             )}
           </div>
           </div>
-          {aside && <Details tab={tab} row={peeked} ids={[...sel.ids]} packed={!!packed} />}
+          {aside && <Details tab={tab} row={peeked} ids={[...sel.ids]} packed={!!away} />}
           </div>
           <footer>
             <span>{search ? `${onScreen.loading ? "Searching… " : ""}${count(total)}${onScreen.limited ? "+" : ""} found` : onScreen.loading ? `Reading… ${count(onScreen.count)}` : items(total)}</span>
@@ -794,7 +816,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       )}
       {past !== undefined && <Versions tab={tab} row={past} close={() => setPast(undefined)} say={say} openSettings={openSettings} done={(name) => (pending.current = { name })} />}
       {forms && <Popup at={forms} close={() => setForms(null)} list={forms.list.map(([to, name]) => [`Make a ${name}`, "", () => convert(forms.ids, to)])} />}
-      {menu && <Menu at={menu} packed={!!packed} starred={favourites.includes(menu.row ? fullPath(menu.row) : path)} searching={!!search} other={other?.path ? title(other.path) : ""} close={() => setMenu(null)} act={act} many={sel.ids.size > 1} openTab={() => menu.row && openTab(fullPath(menu.row))} />}
+      {menu && <Menu at={menu} packed={!!packed} far={!!far} fixed={fixed} otherAway={!!other && isPlace(other.path)} starred={favourites.includes(menu.row ? fullPath(menu.row) : path)} searching={!!search} other={other?.path ? title(other.path) : ""} close={() => setMenu(null)} act={act} many={sel.ids.size > 1} openTab={() => menu.row && openTab(fullPath(menu.row))} />}
     </section>
   );
 }
@@ -882,19 +904,26 @@ function RenameBox({ row, done }: { row: Row; done: (name: string | null) => voi
 
 type Actions = Record<"open" | "copy" | "cut" | "paste" | "recycle" | "rename" | "newFolder" | "refresh" | "windowsMenu" | "location" | "copyOver" | "moveOver" | "preview" | "versions" | "deleted" | "favourite" | "space" | "duplicates" | "zip" | "unzip" | "duplicate" | "convert", () => unknown> & { tag: (colour: string | null) => unknown };
 
-function Menu({ at, packed, starred, searching, other, close, act, many, openTab }: { packed: boolean; starred: boolean; searching: boolean; other: string; at: { x: number; y: number; row: Row | null }; close: () => void; act: Actions; many: boolean; openTab: () => void }) {
+function Menu({ at, packed, far, fixed, otherAway, starred, searching, other, close, act, many, openTab }: { packed: boolean; far: boolean; fixed: boolean; otherAway: boolean; starred: boolean; searching: boolean; other: string; at: { x: number; y: number; row: Row | null }; close: () => void; act: Actions; many: boolean; openTab: () => void }) {
   const list = useMemo<Item[]>(() => {
     const star: [string, string, () => unknown] = [starred ? "Remove from favourites" : "Add to favourites", "", act.favourite];
     if (!at.row && searching) return [["Refresh", "F5", act.refresh]];
-    if (packed && at.row)
+    if ((packed || far) && at.row)
       return [
         ...(many ? [] : [["Open", "Enter", act.open] as [string, string, () => unknown]]),
         ...(at.row.dir || many ? [] : [["Preview", "Space", act.preview] as [string, string, () => unknown]]),
         ...(at.row.folder && !many ? [["Open file location", "", act.location] as [string, string, () => unknown]] : []),
         ["Copy", "Ctrl+C", act.copy],
         ...(other ? [[`Copy to ${other}`, "Other pane", act.copyOver] as [string, string, () => unknown]] : []),
+        ...(fixed || searching ? [] : [null, ...(many ? [] : [["Rename", "F2", act.rename] as [string, string, () => unknown]]), [far ? "Delete for good…" : "Delete from the archive", "Delete", act.recycle] as [string, string, () => unknown]]),
       ];
-    if (packed) return [["Unpack all", "", act.unzip], ["Refresh", "F5", act.refresh]];
+    if (packed || far)
+      return [
+        ...(fixed ? [] : [["Paste", "Ctrl+V", act.paste] as [string, string, () => unknown], ["New folder", "Ctrl+Shift+N", act.newFolder] as [string, string, () => unknown], null]),
+        ...(packed ? [["Unpack all", "", act.unzip] as [string, string, () => unknown]] : []),
+        ["Refresh", "F5", act.refresh],
+        ...(far ? [star] : []),
+      ];
     if (!at.row)
       return [
         ["Paste", "Ctrl+V", act.paste],
@@ -915,7 +944,7 @@ function Menu({ at, packed, starred, searching, other, close, act, many, openTab
       ["Cut", "Ctrl+X", act.cut],
       ["Copy", "Ctrl+C", act.copy],
       ...(searching ? [] : [["Make a copy here", "Ctrl+D", act.duplicate] as [string, string, () => unknown]]),
-      ...(other ? ([[`Copy to ${other}`, "Other pane", act.copyOver], [`Move to ${other}`, "Other pane", act.moveOver]] as [string, string, () => unknown][]) : []),
+      ...(other ? ([[`Copy to ${other}`, "Other pane", act.copyOver], ...(otherAway ? [] : [[`Move to ${other}`, "Other pane", act.moveOver]])] as [string, string, () => unknown][]) : []),
       [many ? "Rename these…" : "Rename", "F2", act.rename],
       ["Move to Recycle Bin", "Delete", act.recycle],
       null,
@@ -928,5 +957,5 @@ function Menu({ at, packed, starred, searching, other, close, act, many, openTab
     ];
     // made once, when the menu opens
   }, []);
-  return <Popup at={at} list={list} close={close} dots={at.row && !packed ? act.tag : undefined} />;
+  return <Popup at={at} list={list} close={close} dots={at.row && !packed && !far ? act.tag : undefined} />;
 }
