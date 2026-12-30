@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type SortKey = "name" | "modified" | "type" | "size" | "match";
 export type ViewSpec = { sort: SortKey; desc: boolean; filter: string; showHidden: boolean };
-export type Status = { tab: number; path: string; version: number; count: number; total: number; loading: boolean; error: string | null; limited: boolean };
+export type Status = { tab: number; path: string; version: number; count: number; total: number; loading: boolean; error: string | null; limited: boolean; packed: string | null; };
 export type Row = { id: number; name: string; dir: boolean; size: number; modified: number; hidden: boolean; folder: string | null; note: string | null };
 export type Place = { kind: string; name: string; path: string };
 export type Drive = Place & { free: number; total: number };
@@ -38,7 +38,7 @@ export const api = {
   home: () => invoke<HomeInfo>("home"),
   recent: () => invoke<Recent[]>("recent"),
   openRecent: (id: number) => invoke<void>("open_recent", { id }),
-  openFile: (tab: number, id: number) => invoke<void>("open_file", { tab, id }),
+  openFile: (tab: number, id: number) => invoke<string | null>("open_file", { tab, id }),
   newFolder: (tab: number) => invoke<string>("new_folder", { tab }),
   rename: (tab: number, id: number, name: string) => invoke<Outcome>("rename", { tab, id, name }),
   recycle: (tab: number, ids: number[]) => invoke<Outcome>("recycle", { tab, ids }),
@@ -59,6 +59,8 @@ export const api = {
   versions: (tab: number, id: number | null) => invoke<Version[]>("versions", { tab, id }),
   bringBack: (tab: number, version: number) => invoke<string>("bring_back", { tab, version }),
   cancel: (id: number) => invoke<void>("cancel", { id }),
+  fetch: (tab: number, ids: number[], look: boolean, id: number) => invoke<boolean>("fetch", { tab, ids, look, id }),
+  unlock: (tab: number, id: number | null, password: string) => invoke<boolean>("unlock", { tab, id, password }),
   zip: (tab: number, ids: number[], unpack: boolean, id: number) => invoke<string | null>("zip", { tab, ids, unpack, id }),
   readSpace: (path: string, id: number) => invoke<SpaceView | null>("read_space", { path, id }),
   viewTypes: (node: number) => invoke<KindRow[] | null>("view_types", { node }),

@@ -1,15 +1,15 @@
-//! Making and unpacking zip files. Nothing that exists is ever replaced, and nothing lands outside the new folder.
+//! Making zip files. Nothing that exists is ever replaced. Reading archives is in `packed`.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
-use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
+use chrono::{Datelike, Local, TimeZone, Timelike};
 use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
+use zip::{CompressionMethod, DateTime, ZipWriter};
 
 use crate::entry::Entry;
-use crate::library::{REPARSE, free};
+use crate::library::REPARSE;
 use crate::listing::list_dir;
 use crate::paths::{bad_name, verbatim};
 
@@ -17,6 +17,9 @@ use crate::paths::{bad_name, verbatim};
 pub enum ZipError {
     #[error("Cancelled")]
     Cancelled,
+    /// It needs a password, or another one.
+    #[error("password")]
+    Locked,
     #[error("{0}")]
     Refused(String),
 }
@@ -33,7 +36,7 @@ fn no(what: impl std::fmt::Display, e: impl std::fmt::Display) -> ZipError {
 const PACKED: &[&str] = &["zip", "7z", "rar", "gz", "xz", "zst", "jpg", "jpeg", "png", "gif", "webp", "heic", "avif", "mp4", "mkv", "mov", "webm", "avi", "mp3", "m4a", "ogg", "opus", "flac", "docx", "xlsx", "pptx"];
 
 /// The first of "name", "name (2)", ... that `make` can create.
-fn unique<T>(dir: &Path, stem: &str, dot: &str, make: impl Fn(&Path) -> io::Result<T>) -> Res<(PathBuf, T)> {
+pub(crate) fn unique<T>(dir: &Path, stem: &str, dot: &str, make: impl Fn(&Path) -> io::Result<T>) -> Res<(PathBuf, T)> {
     for n in 1..1000 {
         let path = dir.join(if n == 1 { format!("{stem}{dot}") } else { format!("{stem} ({n}){dot}") });
         match make(&verbatim(&path)) {
@@ -45,7 +48,7 @@ fn unique<T>(dir: &Path, stem: &str, dot: &str, make: impl Fn(&Path) -> io::Resu
     Err(ZipError::Refused("There are too many files of that name already.".into()))
 }
 
-fn create_new(p: &Path) -> io::Result<File> {
+pub(crate) fn create_new(p: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).create_new(true).open(p)
 }
 
@@ -132,16 +135,8 @@ pub fn pack(items: &[PathBuf], progress: Progress) -> Res<PathBuf> {
     r.map(|()| path)
 }
 
-fn unzip_error(e: zip::result::ZipError) -> ZipError {
-    let text = e.to_string();
-    if text.to_lowercase().contains("password") {
-        return ZipError::Refused("This zip file has a password, which VynK Files can't open yet. Use More options, then Extract All.".into());
-    }
-    no("This zip file can't be read", text)
-}
-
 /// A name from a zip as a path inside the new folder: no way up, no drive, nothing Windows can't store.
-fn inside(name: &str) -> Option<PathBuf> {
+pub(crate) fn inside(name: &str) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for part in name.split(['/', '\\']).filter(|p| !p.is_empty() && *p != ".") {
         if part == ".." {
@@ -157,74 +152,10 @@ fn inside(name: &str) -> Option<PathBuf> {
     (!out.as_os_str().is_empty()).then_some(out)
 }
 
-/// Unpacks a zip file into a new folder beside it. Returns the folder.
-pub fn unpack(path: &Path, progress: Progress) -> Res<PathBuf> {
-    let dir = path.parent().unwrap_or(Path::new(""));
-    let mut zip = ZipArchive::new(BufReader::new(File::open(verbatim(path)).map_err(|e| no("This zip file can't be opened", e))?)).map_err(unzip_error)?;
-    let mut files: Vec<(usize, PathBuf, bool)> = Vec::new();
-    let mut total = 0u64;
-    for i in 0..zip.len() {
-        let f = zip.by_index(i).map_err(unzip_error)?;
-        if f.is_symlink() {
-            continue;
-        }
-        let to = f.name().ok().and_then(|n| inside(&n)).ok_or_else(|| ZipError::Refused("This zip file holds paths that lead outside its folder, so it wasn't unpacked. It may be harmful.".into()))?;
-        total = total.saturating_add(f.size());
-        files.push((i, to, f.is_dir()));
-    }
-    if total.saturating_add(200 << 20) > free(dir) {
-        return Err(ZipError::Refused("There isn't enough free space to unpack this zip file.".into()));
-    }
-    // when everything is in one folder already, that folder is made, not a folder in a folder
-    let top = files.first().and_then(|f| f.1.components().next()).map(|c| PathBuf::from(c.as_os_str()));
-    let top = top.filter(|t| files.iter().all(|(_, p, dir)| p.starts_with(t) && (*dir || p != t)));
-    let stem = top.as_deref().and_then(Path::file_name).or(path.file_stem()).unwrap_or_default().to_string_lossy().into_owned();
-    let (folder, ()) = unique(dir, &stem, "", |p| std::fs::create_dir(p))?;
-    // where the zip came from, so Windows goes on warning about programs from the internet
-    let zone = |p: &Path| { let mut s = verbatim(p).into_os_string(); s.push(":Zone.Identifier"); PathBuf::from(s) };
-    let mark = std::fs::read(zone(path)).ok();
-    let mut write = || -> Res<()> {
-        let mut done = 0;
-        for (i, to, is_dir) in &files {
-            let to = folder.join(top.as_ref().and_then(|t| to.strip_prefix(t).ok()).unwrap_or(to));
-            let parent = if *is_dir { &*to } else { to.parent().unwrap_or(&folder) };
-            std::fs::create_dir_all(verbatim(parent)).map_err(|e| no(to.display(), e))?;
-            if *is_dir {
-                continue;
-            }
-            let mut f = zip.by_index(*i).map_err(unzip_error)?;
-            let (stem, dot) = (to.file_stem().unwrap_or_default().to_string_lossy(), to.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default());
-            let (to, mut out) = unique(parent, &stem, &dot, create_new)?;
-            // no more than it said: sizes can be made up to fill the drive
-            let said = f.size();
-            let date = f.last_modified().and_then(|d| {
-                let day = NaiveDate::from_ymd_opt(d.year() as i32, d.month() as u32, d.day() as u32)?;
-                Local.from_local_datetime(&day.and_hms_opt(d.hour() as u32, d.minute() as u32, d.second() as u32)?).earliest()
-            });
-            copy(&mut (&mut f).take(said.saturating_add(1)), &mut out, &mut done, total, progress).map_err(|e| e.map_or(ZipError::Cancelled, |e| no(format!("\"{stem}{dot}\" couldn't be unpacked"), e)))?;
-            if out.metadata().is_ok_and(|m| m.len() > said) {
-                return Err(ZipError::Refused("This zip file is damaged: a file in it is larger than it says.".into()));
-            }
-            if let Some(d) = date {
-                let _ = out.set_modified(d.into());
-            }
-            drop(out);
-            if let Some(m) = &mark {
-                let _ = std::fs::write(zone(&to), m);
-            }
-        }
-        Ok(())
-    };
-    let r = write();
-    if r.is_err() {
-        let _ = std::fs::remove_dir_all(verbatim(&folder)); // made by us just now, with only our files in it
-    }
-    r.map(|()| folder)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::packed::unpack;
     use std::fs;
 
     fn zip_of(path: &Path, files: &[(&str, &str)]) {

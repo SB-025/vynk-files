@@ -15,10 +15,10 @@ const kinds: Record<string, string> = Object.fromEntries(
 const pictured = new Set("png jpg jpeg jfif gif webp bmp avif ico tif tiff heic heif raw cr2 nef arw dng psd mp4 m4v mov mkv webm avi wmv pdf docx pptx xlsx".split(" "));
 
 /** A small picture of the file's content, or its icon where there is none. */
-export function Thumb({ tab, row, px }: { tab: number; row: Row; px: number }) {
+export function Thumb({ tab, row, px, plain }: { tab: number; row: Row; px: number; plain?: boolean }) {
   const [failed, setFailed] = useState("");
   const key = `${row.id}/${row.modified}`;
-  if (row.dir || !pictured.has(ext(row.name)) || failed === key) return <FileIcon name={row.name} dir={row.dir} size={px > 40 ? 56 : 18} />;
+  if (plain || row.dir || !pictured.has(ext(row.name)) || failed === key) return <FileIcon name={row.name} dir={row.dir} size={px > 40 ? 56 : 18} />;
   return <img className="thumb" src={fileUrl("thumb", tab, row, px > 40 ? 160 : 48)} width={px} height={px} loading="lazy" draggable={false} alt="" onError={() => setFailed(key)} />;
 }
 
@@ -67,9 +67,10 @@ function Content({ tab, row }: { tab: number; row: Row }) {
 /** For everything else: what Windows itself has as a picture, then the icon. */
 function Picture({ tab, row }: { tab: number; row: Row }) {
   const [kind, setKind] = useState<"thumb" | "icon">(row.dir ? "icon" : "thumb");
+  const [none, setNone] = useState(false);
   return (
     <div className="stage">
-      <img src={fileUrl(kind, tab, row, kind === "thumb" ? 1024 : 128)} alt="" onError={() => setKind("icon")} />
+      {none ? <FileIcon name={row.name} dir={row.dir} size={96} /> : <img src={fileUrl(kind, tab, row, kind === "thumb" ? 1024 : 128)} alt="" onError={() => (kind === "icon" ? setNone(true) : setKind("icon"))} />}
       {kind === "icon" && !row.dir && <p>There's no preview for this kind of file.</p>}
     </div>
   );

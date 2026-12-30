@@ -12,6 +12,7 @@ mod kinds;
 pub mod library;
 pub mod listing;
 pub mod ops;
+pub mod packed;
 pub mod paths;
 pub mod places;
 pub mod preview;

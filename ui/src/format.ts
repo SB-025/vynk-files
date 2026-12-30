@@ -23,6 +23,9 @@ export function ext(name: string): string {
   return i > 0 ? name.slice(i + 1).toLowerCase() : "";
 }
 
+/** Files that open like folders. */
+export const isArchive = (name: string) => /.\.(zip|7z|rar|tar|tgz|tzst|tar\.(gz|zst))$/i.test(name);
+
 /** Folders from the top down, each with its full path. */
 export function crumbs(path: string): { name: string; path: string }[] {
   const share = path.startsWith("\\\\");

@@ -34,7 +34,7 @@ pub fn resolve(base: &str, text: &str) -> Option<PathBuf> {
         return None;
     }
     let path = std::path::absolute(parse(base)?.join(name)).ok()?;
-    path.is_dir().then_some(path)
+    (path.is_dir() || crate::packed::split(&path).is_some()).then_some(path)
 }
 
 /// The path with the `\\?\` prefix: no 260 character limit, and names are taken exactly as they are.

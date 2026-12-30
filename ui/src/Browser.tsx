@@ -5,9 +5,10 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Columns2, Eye,
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Say, Tool, Work } from "./App";
 import { api, type HomeInfo, type Outcome, type Row, type SortKey, type Status, type ViewSpec } from "./api";
-import { count, crumbs, ext, items, join, parent, parseSearch, searchPath, size, title, when } from "./format";
+import { count, crumbs, ext, isArchive, items, join, parent, parseSearch, searchPath, size, title, when } from "./format";
 import Home from "./Home";
 import Rename from "./Rename";
+import Password from "./Password";
 import Preview, { Thumb } from "./Preview";
 import SmartNotice from "./SmartNotice";
 import Versions from "./Versions";
@@ -16,7 +17,7 @@ const ROW = 32;
 const PAGE = 200;
 /** A tile of the picture view. */
 const TILE = { width: 132, height: 142 };
-const EMPTY: Status = { tab: 0, path: "", version: 0, count: 0, total: 0, loading: false, error: null, limited: false };
+const EMPTY: Status = { tab: 0, path: "", version: 0, count: 0, total: 0, loading: false, error: null, limited: false, packed: null };
 
 /** The pane whose files are being dragged: a drop back into this window moves instead of copies. */
 let draggingFrom: number | null = null;
@@ -72,6 +73,8 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
   const [peek, setPeek] = useState(false);
   /** Whose earlier versions are shown; null stands for the files that are gone from this folder. */
   const [renames, setRenames] = useState<number[] | null>(null);
+  /** An archive that needs a password; `done` hears whether it was given. */
+  const [locked, setLocked] = useState<{ id: number | null; name: string; done: (open: boolean) => void } | null>(null);
   const [past, setPast] = useState<Row | null | undefined>(undefined);
   const [understood, setUnderstood] = useState("");
   const [tiles, setTiles] = useState(() => localStorage.getItem("tiles") === "1");
@@ -262,17 +265,42 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       if (r.lost) say(`${count(r.lost)} ${r.lost === 1 ? "item" : "items"} can't be undone: replaced a file, joined a folder or deleted for good.`);
       else if (what && r.undoable) say(what.replace("#", n), true);
     });
+  const askPassword = (id: number | null, name: string) =>
+    new Promise<boolean>((done) => setLocked({ id, name, done: (open) => (setLocked(null), done(open), scroller.current?.focus()) }));
+  /** Runs `f`, and again once the password is given if it needs one. Null when it was cancelled. */
+  const secured = async <T,>(id: number | null, name: string, f: () => Promise<T>): Promise<T | null> => {
+    for (;;) {
+      try {
+        return await f();
+      } catch (e) {
+        if (e !== "password") throw e;
+        if (!(await askPassword(id, name))) return null;
+      }
+    }
+  };
+  const packed = path === status.path ? status.packed : null;
+  /** What is in an archive is taken out before it can be used. False when that was cancelled. */
+  const fetched = async (ids: number[], look = false) => !packed || !!(await secured(null, title(packed), () => work("Unpacking", (job) => api.fetch(tab, ids, look, job))));
   const chosen = () => [...selection.current.ids];
   const fullPath = (row: Row) => join(row.folder ?? path, row.name);
-  const openRow = (row: Row) => (row.dir ? go(tab, fullPath(row)) : void attempt(() => api.openFile(tab, row.id)));
+  const openRow = (row: Row) => {
+    if (row.dir || (!packed && isArchive(row.name))) return go(tab, fullPath(row));
+    void attempt(async () => {
+      if (!(await fetched([row.id], true))) return;
+      const inner = await api.openFile(tab, row.id);
+      if (inner) go(tab, inner);
+    });
+  };
   const rowOf = (id: number) => [...cache.current.rows.values()].find((r) => r.id === id);
   const makeZip = (unpack: boolean) => {
-    const ids = chosen();
+    const ids = packed ? [] : chosen();
     const row = ids.length === 1 ? rowOf(ids[0]) : undefined;
+    const from = packed ? title(packed) : (row?.name ?? "");
     return attempt(async () => {
-      const name = await work(unpack ? `Unpacking ${row?.name ?? ""}` : "Making a zip file", (job) => api.zip(tab, ids, unpack, job));
+      const name = await secured(row?.id ?? null, from, () => work(unpack ? `Unpacking ${from}` : "Making a zip file", (job) => api.zip(tab, ids, unpack, job)));
       if (!name) return say("Cancelled.");
-      if (now.current.path === path && !search) pending.current = { name };
+      if (packed) go(tab, join(parent(packed), name));
+      else if (now.current.path === path && !search) pending.current = { name };
       say(unpack ? `Unpacked into "${name}".` : `Made "${name}".`, true);
     });
   };
@@ -282,11 +310,11 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       const row = ids.length === 1 ? rowOf(ids[0]) : undefined;
       if (row) openRow(row);
     },
-    copy: () => chosen().length && attempt(() => api.copy(tab, chosen(), "copy")),
+    copy: () => chosen().length && attempt(async () => (await fetched(chosen())) && api.copy(tab, chosen(), "copy")),
     cut: () => chosen().length && attempt(() => api.copy(tab, chosen(), "move")),
     paste: () => operate(() => api.paste(tab)),
     recycle: () => chosen().length && operate(() => api.recycle(tab, chosen()), "Moved # to the Recycle Bin."),
-    copyOver: () => other && chosen().length && operate(() => api.sendTo(tab, chosen(), other.id, "copy"), `Copied # to ${title(other.path)}.`),
+    copyOver: () => other && chosen().length && operate(async () => ((await fetched(chosen())) ? api.sendTo(tab, chosen(), other.id, "copy") : { done: false, undoable: 0, lost: 0 }), `Copied # to ${title(other.path)}.`),
     moveOver: () => other && chosen().length && operate(() => api.sendTo(tab, chosen(), other.id, "move"), `Moved # to ${title(other.path)}.`),
     versions: () => {
       const row = chosen().length === 1 ? rowOf(chosen()[0]) : undefined;
@@ -301,7 +329,11 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     duplicates: () => openTool({ kind: "duplicates", path }),
     zip: () => makeZip(false),
     unzip: () => makeZip(true),
-    preview: () => setPeek((on) => !on && selection.current.focusId !== null),
+    preview: async () => {
+      const id = selection.current.focusId;
+      if (!peek && id !== null && packed && (rowOf(id)?.dir || !(await fetched([id], true)))) return;
+      setPeek((on) => !on && id !== null);
+    },
     rename: () => (chosen().length === 1 ? setRenaming(chosen()[0]) : chosen().length > 1 && setRenames(chosen())),
     location: () => {
       const row = chosen().length === 1 ? rowOf(chosen()[0]) : undefined;
@@ -358,7 +390,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       if (k === "Escape") does(() => setMenu(null));
       return;
     }
-    if (renames) return;
+    if (renames || locked) return;
     if (past !== undefined) {
       if (k === "Escape") does(() => setPast(undefined));
       return;
@@ -459,8 +491,8 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     const move = (m: MouseEvent) => {
       if (Math.hypot(m.clientX - x, m.clientY - y) < 6) return;
       stop();
-      draggingFrom = tab;
-      void attempt(() => api.dragOut(tab, ids)).then(() => setTimeout(() => (draggingFrom = null), 300));
+      if (!packed) draggingFrom = tab; // out of an archive it is always a copy
+      void attempt(async () => (await fetched(ids)) && api.dragOut(tab, ids)).then(() => setTimeout(() => (draggingFrom = null), 300));
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
@@ -489,6 +521,12 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
   useEffect(() => {
     if (active && !editingPath && renaming === null) scroller.current?.focus();
   }, [active, path, editingPath, renaming]);
+
+  // an archive whose names are secret too asks at once
+  const secret = onScreen.error === "password";
+  useEffect(() => {
+    if (secret && packed && active) void askPassword(null, title(packed));
+  }, [secret, packed]);
 
   // while the next row is still on its way, the last one stays
   const lastPeeked = useRef<Row | undefined>(undefined);
@@ -545,7 +583,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
         {path && searchBox}
         {path && (
           <>
-            <button className="icon" aria-label="New folder" disabled={!!search} title="New folder (Ctrl+Shift+N)" onClick={act.newFolder}><FolderPlus size={17} /></button>
+            <button className="icon" aria-label="New folder" disabled={!!search || !!packed} title="New folder (Ctrl+Shift+N)" onClick={act.newFolder}><FolderPlus size={17} /></button>
             <button className="icon" aria-label="Show hidden items" aria-pressed={spec.showHidden} title={spec.showHidden ? "Hide hidden items" : "Show hidden items"} onClick={() => changeView({ showHidden: !spec.showHidden })}>
               {spec.showHidden ? <Eye size={17} /> : <EyeOff size={17} />}
             </button>
@@ -569,6 +607,12 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
         <Home home={home} text={text} favourites={favourites} say={say} search={searchBox} go={(p) => go(tab, p)} notice={<SmartNotice visible={visible} say={say} />} />
       ) : (
         <>
+          {packed && !secret && (
+            <div className="deeper">
+              <span>You’re looking inside {title(packed)}.</span>
+              <button onClick={act.unzip}>Unpack all</button>
+            </div>
+          )}
           {spec.filter && (
             <div className="deeper">
               Showing matches in this folder only.
@@ -622,7 +666,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
                         onDoubleClick={() => renaming !== row.id && openRow(row)}
                       >
                         <span className="name">
-                          <Thumb tab={tab} row={row} px={tiles ? 88 : 20} />
+                          <Thumb plain={!!packed} tab={tab} row={row} px={tiles ? 88 : 20} />
                           {renaming === row.id ? <RenameBox row={row} done={(n) => finishRename(row, n)} /> : <span>{row.name}</span>}
                           {row.note && !tiles && renaming !== row.id && <small>{row.note}</small>}
                         </span>
@@ -637,7 +681,12 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
             </div>
             {!onScreen.loading && total === 0 && (
               <div className="empty">
-                {onScreen.error ? (
+                {secret && packed ? (
+                  <>
+                    <p>This archive has a password.</p>
+                    <button onClick={() => void askPassword(null, title(packed))}>Enter the password</button>
+                  </>
+                ) : onScreen.error ? (
                   <>
                     <p>{onScreen.error}</p>
                     <button onClick={act.refresh}>Try again</button>
@@ -662,6 +711,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
         </>
       )}
       {peek && peeked && <Preview tab={tab} row={peeked} close={() => setPeek(false)} open={() => openRow(peeked)} />}
+      {locked && <Password name={locked.name} done={locked.done} tries={(word) => api.unlock(tab, locked.id, word)} />}
       {renames && (
         <Rename
           tab={tab}
@@ -676,7 +726,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
         />
       )}
       {past !== undefined && <Versions tab={tab} row={past} close={() => setPast(undefined)} say={say} openSettings={openSettings} done={(name) => (pending.current = { name })} />}
-      {menu && <Menu at={menu} starred={favourites.includes(menu.row ? fullPath(menu.row) : path)} searching={!!search} other={other?.path ? title(other.path) : ""} close={() => setMenu(null)} act={act} many={sel.ids.size > 1} openTab={() => menu.row && openTab(fullPath(menu.row))} />}
+      {menu && <Menu at={menu} packed={!!packed} starred={favourites.includes(menu.row ? fullPath(menu.row) : path)} searching={!!search} other={other?.path ? title(other.path) : ""} close={() => setMenu(null)} act={act} many={sel.ids.size > 1} openTab={() => menu.row && openTab(fullPath(menu.row))} />}
     </section>
   );
 }
@@ -764,11 +814,20 @@ function RenameBox({ row, done }: { row: Row; done: (name: string | null) => voi
 
 type Actions = Record<"open" | "copy" | "cut" | "paste" | "recycle" | "rename" | "newFolder" | "refresh" | "windowsMenu" | "location" | "copyOver" | "moveOver" | "preview" | "versions" | "deleted" | "favourite" | "space" | "duplicates" | "zip" | "unzip", () => unknown>;
 
-function Menu({ at, starred, searching, other, close, act, many, openTab }: { starred: boolean; searching: boolean; other: string; at: { x: number; y: number; row: Row | null }; close: () => void; act: Actions; many: boolean; openTab: () => void }) {
+function Menu({ at, packed, starred, searching, other, close, act, many, openTab }: { packed: boolean; starred: boolean; searching: boolean; other: string; at: { x: number; y: number; row: Row | null }; close: () => void; act: Actions; many: boolean; openTab: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const list = useMemo<([string, string, () => unknown] | null)[]>(() => {
     const star: [string, string, () => unknown] = [starred ? "Remove from favourites" : "Add to favourites", "", act.favourite];
     if (!at.row && searching) return [["Refresh", "F5", act.refresh]];
+    if (packed && at.row)
+      return [
+        ...(many ? [] : [["Open", "Enter", act.open] as [string, string, () => unknown]]),
+        ...(at.row.dir || many ? [] : [["Preview", "Space", act.preview] as [string, string, () => unknown]]),
+        ...(at.row.folder && !many ? [["Open file location", "", act.location] as [string, string, () => unknown]] : []),
+        ["Copy", "Ctrl+C", act.copy],
+        ...(other ? [[`Copy to ${other}`, "Other pane", act.copyOver] as [string, string, () => unknown]] : []),
+      ];
+    if (packed) return [["Unpack all", "", act.unzip], ["Refresh", "F5", act.refresh]];
     if (!at.row)
       return [
         ["Paste", "Ctrl+V", act.paste],
@@ -793,7 +852,7 @@ function Menu({ at, starred, searching, other, close, act, many, openTab }: { st
       ["Move to Recycle Bin", "Delete", act.recycle],
       null,
       ...(at.row.dir && !many ? [star] : []),
-      ...(!many && ext(at.row.name) === "zip" && !at.row.dir ? [["Unpack here", "", act.unzip] as [string, string, () => unknown]] : [["Make a zip file", "", act.zip] as [string, string, () => unknown]]),
+      ...(!many && isArchive(at.row.name) && !at.row.dir ? [["Unpack here", "", act.unzip] as [string, string, () => unknown]] : [["Make a zip file", "", act.zip] as [string, string, () => unknown]]),
       ...(at.row.dir || many ? [] : [["Previous versions…", "", act.versions] as [string, string, () => unknown]]),
       null,
       ["More options…", "", act.windowsMenu],

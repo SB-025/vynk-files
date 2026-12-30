@@ -25,7 +25,7 @@ use vynk_core::session::{Finder, Resync, Rows, Session, Status};
 use vynk_core::undo::{History, Kind, Report};
 use vynk_core::view::ViewSpec;
 use vynk_core::renames::{self, Plan, Rule};
-use vynk_core::{clipboard, paths, places, preview, shell};
+use vynk_core::{packed, clipboard, paths, places, preview, shell};
 
 #[derive(Default)]
 struct Tabs(Mutex<HashMap<u32, Arc<Session>>>);
@@ -88,12 +88,22 @@ impl Tabs {
     }
 }
 
+const PACKED: &str = "What is in an archive can't be changed here. Copy it out first, or use Unpack.";
+
+/// Items to do something to.
 fn chosen(s: &Session, ids: &[u32]) -> Res<Vec<PathBuf>> {
+    let items = to_read(s, ids)?;
+    if items.iter().any(|p| packed::within(p)) { Err(PACKED.into()) } else { Ok(items) }
+}
+
+/// Items only to look at or copy; they may be in an archive.
+fn to_read(s: &Session, ids: &[u32]) -> Res<Vec<PathBuf>> {
     s.paths(ids).ok_or_else(|| "The folder has changed since you selected these items. Select them again.".into())
 }
 
 fn open_dir(s: &Session) -> Res<PathBuf> {
-    s.folder().ok_or_else(|| "These are search results. Open a folder to put something in it.".into())
+    let dir = s.folder().ok_or("These are search results. Open a folder to put something in it.")?;
+    if packed::split(&dir).is_some() { Err(PACKED.into()) } else { Ok(dir) }
 }
 
 fn hwnd(w: &WebviewWindow) -> Res<isize> {
@@ -298,9 +308,55 @@ async fn open_recent(shown: State<'_, Shown>, id: usize) -> Res<()> {
 }
 
 #[tauri::command]
-async fn open_file(tabs: State<'_, Tabs>, tab: u32, id: u32) -> Res<()> {
-    let path = chosen(&*tabs.get(tab)?, &[id])?.remove(0);
-    blocking(move || shell::open(path)).await?.map_err(|e| e.to_string())
+async fn open_file(tabs: State<'_, Tabs>, tab: u32, id: u32) -> Res<Option<PathBuf>> {
+    let path = to_read(&*tabs.get(tab)?, &[id])?.remove(0);
+    blocking(move || {
+        if packed::within(&path) {
+            let copy = packed::look(&path, &mut |_, _| true).map_err(|e| e.to_string())?;
+            // an archive in an archive is gone into as well
+            if copy.file_name().is_some_and(|n| packed::is_archive(&n.to_string_lossy())) {
+                return Ok(Some(copy));
+            }
+            return shell::open(copy).map(|()| None).map_err(|e| e.to_string());
+        }
+        shell::open(path).map(|()| None).map_err(|e| e.to_string())
+    })
+    .await?
+}
+
+/// Takes items out of an archive ahead of copying, dragging or (with `look`) showing them, with progress. False when cancelled.
+#[tauri::command]
+async fn fetch(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, look: bool, id: u32) -> Res<bool> {
+    let items = to_read(&*tabs.get(tab)?, &ids)?;
+    job(app, id, move |step| {
+        let mut step = |a, b| step(a, b);
+        let r = if look { packed::look(&items[0], &mut step).map(|_| ()) } else { packed::real(items, &mut step).map(|_| ()) };
+        match r {
+            Ok(()) => Ok(true),
+            Err(ZipError::Cancelled) => Ok(false),
+            Err(e) => Err(e.to_string()),
+        }
+    })
+    .await?
+}
+
+/// Gives the password of the open archive, or of the chosen one. False when it is the wrong one.
+#[tauri::command]
+async fn unlock(tabs: State<'_, Tabs>, tab: u32, id: Option<u32>, password: String) -> Res<bool> {
+    let s = tabs.get(tab)?;
+    let path = match id {
+        Some(id) => to_read(&s, &[id])?.remove(0),
+        None => s.status().packed.ok_or("This archive isn't open any more.")?.into(),
+    };
+    blocking(move || match packed::unlock(&path, &password) {
+        Ok(()) => {
+            s.refresh();
+            Ok(true)
+        }
+        Err(ZipError::Locked) => Ok(false),
+        Err(e) => Err(e.to_string()),
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -380,8 +436,13 @@ async fn recycle(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, t
 
 #[tauri::command]
 async fn copy(window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, kind: Transfer) -> Res<()> {
-    let (items, owner) = (chosen(&*tabs.get(tab)?, &ids)?, hwnd(&window)?);
-    blocking(move || clipboard::set_files(kind, &items, owner)).await?.map_err(|e| e.to_string())
+    let s = tabs.get(tab)?;
+    let (items, owner) = (if kind == Transfer::Move { chosen(&s, &ids)? } else { to_read(&s, &ids)? }, hwnd(&window)?);
+    blocking(move || {
+        let items = packed::real(items, &mut |_, _| true).map_err(|e| e.to_string())?;
+        clipboard::set_files(kind, &items, owner).map_err(|e| e.to_string())
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -432,8 +493,12 @@ async fn windows_menu(window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, id
 /// Resolves when the drag has ended.
 #[tauri::command]
 async fn drag_out(window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>) -> Res<()> {
-    let (items, owner) = (chosen(&*tabs.get(tab)?, &ids)?, hwnd(&window)?);
-    blocking(move || shell::drag(&items, owner)).await?.map_err(|e| e.to_string())
+    let (items, owner) = (to_read(&*tabs.get(tab)?, &ids)?, hwnd(&window)?);
+    blocking(move || {
+        let items = packed::real(items, &mut |_, _| true).map_err(|e| e.to_string())?;
+        shell::drag(&items, owner).map_err(|e| e.to_string())
+    })
+    .await?
 }
 
 /// Long work that can be stopped, by the number the interface gave it.
@@ -480,12 +545,16 @@ fn cancel(jobs: State<'_, Jobs>, id: u32) {
 #[tauri::command]
 async fn zip(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, unpack: bool, id: u32) -> Res<Option<String>> {
     let s = tabs.get(tab)?;
-    let mut items = chosen(&s, &ids)?;
+    // without items, the archive that is open
+    let mut items = match s.status().packed.filter(|_| unpack && ids.is_empty()) {
+        Some(p) => vec![p.into()],
+        None => chosen(&s, &ids)?,
+    };
     let handle = app.clone();
     job(app, id, move |step| {
         let _busy = Busy::new();
         let mut step = |a, b| step(a, b);
-        let r = if unpack { archive::unpack(&items.remove(0), &mut step) } else { archive::pack(&items, &mut step) };
+        let r = if unpack { packed::unpack(&items.remove(0), &mut step) } else { archive::pack(&items, &mut step) };
         let r = match r {
             Ok(made) => {
                 let name = made.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -633,9 +702,10 @@ async fn bring_back(shelf: State<'_, Shelf>, tabs: State<'_, Tabs>, tab: u32, ve
 #[tauri::command]
 async fn send_to(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, to: u32, kind: Transfer) -> Res<Outcome> {
     let (s, other, ui) = (tabs.get(tab)?, tabs.get(to)?, Ui::Window(hwnd(&window)?));
-    let (items, dest) = (chosen(&s, &ids)?, open_dir(&other)?);
+    let (items, dest) = (if kind == Transfer::Move { chosen(&s, &ids)? } else { to_read(&s, &ids)? }, open_dir(&other)?);
     blocking(move || {
         let _busy = Busy::new();
+        let items = packed::real(items, &mut |_, _| true).map_err(|e| e.to_string())?;
         let r = finish(&app.state::<History>(), kind_of(kind), ops::transfer(kind, &items, &dest, ui));
         s.refresh();
         other.refresh();
@@ -670,8 +740,14 @@ struct Text {
 /// The start of a file as text, or nothing when it is not text.
 #[tauri::command]
 async fn preview_text(tabs: State<'_, Tabs>, tab: u32, id: u32) -> Res<Option<Text>> {
-    let path = chosen(&*tabs.get(tab)?, &[id])?.remove(0);
-    let read = blocking(move || preview::text(&path, 256 << 10)).await?.map_err(|e| e.to_string())?;
+    let mut path = to_read(&*tabs.get(tab)?, &[id])?.remove(0);
+    let read = blocking(move || {
+        if packed::within(&path) {
+            path = packed::look(&path, &mut |_, _| true).map_err(|e| e.to_string())?;
+        }
+        preview::text(&path, 256 << 10).map_err(|e| e.to_string())
+    })
+    .await??;
     Ok(read.map(|(text, more)| Text { text, more }))
 }
 
@@ -726,7 +802,10 @@ fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Option<Response<Vec<u8>
     let what = parts.next()?;
     let mut number = || parts.next()?.parse::<u32>().ok();
     let (tab, id) = (number()?, number()?);
-    let path = app.state::<Tabs>().get(tab).ok()?.paths(&[id])?.remove(0);
+    let mut path = app.state::<Tabs>().get(tab).ok()?.paths(&[id])?.remove(0);
+    if packed::within(&path) {
+        path = packed::look(&path, &mut |_, _| true).ok()?;
+    }
     // the address changes with the file's date, so an answer stays right
     let answer = Response::builder().header("Cache-Control", "private, max-age=3600").header("X-Content-Type-Options", "nosniff");
     if what != "file" {
@@ -775,6 +854,7 @@ fn main() {
                 Library::start(dir, roots, Box::new(move |background| Box::new(Helper::new(model.clone(), background))))
             });
             app.manage(Shelf(library));
+            std::thread::spawn(packed::tidy);
             let (roots, left_out) = match places::practice() {
                 Some(p) => (vec![p], Vec::new()),
                 None => (places::drives().into_iter().filter(|d| d.kind == "disk").map(|d| d.path).collect(), std::env::var_os("SystemRoot").map(PathBuf::from).into_iter().collect()),
@@ -816,7 +896,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_folder, search, stop, resolve, close_tab, refresh, set_view, rows, range, resync, locate, find_prefix, home, open_file, new_folder, rename, recycle, copy, paste,
             drop_files, windows_menu, drag_out, send_to, undo, preview_text, explain, library, set_library,
-            forget_versions, versions, bring_back, cancel, zip, read_space, view_space, view_types, recent, open_recent, quick, plan_names, rename_all, find_twins, recycle_twins, drop_found, quit
+            forget_versions, versions, bring_back, cancel, zip, fetch, unlock, read_space, view_space, view_types, recent, open_recent, quick, plan_names, rename_all, find_twins, recycle_twins, drop_found, quit
         ])
         .run(tauri::generate_context!())
         .expect("VynK Files could not start");

@@ -2,7 +2,7 @@ import { Folder, FolderOpen } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Say } from "./App";
 import { api, type HomeInfo, type Recent } from "./api";
-import { parent, size, title, when } from "./format";
+import { parent, size, title, when, isArchive } from "./format";
 import { FileIcon, PlaceIcon } from "./icons";
 import { Heading } from "./Letters";
 
@@ -49,7 +49,7 @@ function Finder({ search, text, go, say }: { search: React.ReactNode; text: stri
           {hits.length > 0 && <Heading text="On this PC" />}
           {hits.map((f) => (
             <div key={f.id} className="recent hit">
-              <button title={`Open ${f.path}`} onClick={() => (setOpen(false), f.dir ? go(f.path) : void api.openRecent(f.id).catch(say))}>
+              <button title={`Open ${f.path}`} onClick={() => (setOpen(false), f.dir || isArchive(f.path) ? go(f.path) : void api.openRecent(f.id).catch(say))}>
                 <FileIcon name={title(f.path)} dir={f.dir} size={22} />
                 <span>
                   {title(f.path)}
@@ -63,7 +63,7 @@ function Finder({ search, text, go, say }: { search: React.ReactNode; text: stri
           {shown.length > 0 && <Heading text="Recent files" />}
           {shown.map((f) => (
             <div key={f.id} className="recent">
-              <button title={`Open ${f.path}`} onClick={() => (setOpen(false), void api.openRecent(f.id).catch(say))}>
+              <button title={`Open ${f.path}`} onClick={() => (setOpen(false), isArchive(f.path) ? go(f.path) : void api.openRecent(f.id).catch(say))}>
                 <FileIcon name={title(f.path)} dir={false} size={22} />
                 <span>
                   {title(f.path)}

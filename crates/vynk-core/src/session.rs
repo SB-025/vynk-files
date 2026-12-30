@@ -14,6 +14,7 @@ use serde::Serialize;
 use crate::entry::Entry;
 use crate::index::Index;
 use crate::listing::{ListError, list_dir};
+use crate::packed;
 use crate::paths::verbatim;
 use crate::ask::Ask;
 use crate::search::{self, Scope};
@@ -32,6 +33,8 @@ pub struct Status {
     pub error: Option<String>,
     /// A search that stopped because it found so much.
     pub limited: bool,
+    /// The archive that this is in, if any.
+    pub packed: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -72,6 +75,7 @@ struct Inner {
     path: PathBuf,
     /// For search results, the interface's name for the search; there is no open folder then.
     search: Option<String>,
+    packed: Option<PathBuf>,
     limited: bool,
     entries: Arc<Vec<Entry>>,
     view: Arc<Vec<u32>>,
@@ -103,6 +107,7 @@ impl Session {
                 load: 0,
                 path: PathBuf::new(),
                 search: None,
+                packed: None,
                 limited: false,
                 entries: Arc::default(),
                 view: Arc::default(),
@@ -121,6 +126,7 @@ impl Session {
             tab: self.tab,
             path: i.search.clone().unwrap_or_else(|| i.path.to_string_lossy().into_owned()),
             limited: i.limited,
+            packed: i.packed.as_ref().map(|p| p.to_string_lossy().into_owned()),
             version: i.version,
             count: i.view.len(),
             total: i.entries.len(),
@@ -135,9 +141,11 @@ impl Session {
 
     /// Opens another folder and returns once it is read (or something newer took its place).
     pub fn open(self: &Arc<Self>, path: &Path, spec: ViewSpec) {
+        let packed = packed::split(path).map(|p| p.0);
         let status = {
             let mut i = self.inner.lock();
             i.path = path.to_path_buf();
+            i.packed = packed.clone();
             i.search = None;
             i.limited = false;
             i.spec = spec;
@@ -150,7 +158,7 @@ impl Session {
         };
         (self.notify)(status);
         // watching starts before reading, so a change in between is not missed
-        self.watch(path);
+        self.watch(path, packed.as_deref().and_then(Path::parent).unwrap_or(path));
         self.load(false);
     }
 
@@ -158,10 +166,13 @@ impl Session {
     ///
     /// Search results are not searched for again: those that are gone are taken out.
     pub fn refresh(&self) {
-        let (searching, entries, load) = {
+        let (searching, packed, entries, load) = {
             let i = self.inner.lock();
-            (i.search.is_some(), i.entries.clone(), i.load)
+            (i.search.is_some(), i.packed.is_some(), i.entries.clone(), i.load)
         };
+        if searching && packed {
+            return; // nothing in an archive goes away by itself
+        }
         if searching {
             let gone: HashSet<u32> = entries.par_iter().filter(|e| std::fs::symlink_metadata(verbatim(&e.path(Path::new("")))).is_err()).map(|e| e.id).collect();
             if !gone.is_empty() {
@@ -179,12 +190,14 @@ impl Session {
     pub fn search(&self, label: String, scope: &Scope, index: Option<&Index>, query: &Ask, spec: ViewSpec, more: Vec<Finder>) {
         *self.watcher.lock() = None;
         let hidden = spec.show_hidden;
+        let packed = scope.stages.first().and_then(|s| packed::split(s.first()?)).map(|p| p.0);
         let (status, load, cancel) = {
             let mut i = self.inner.lock();
             i.cancel.store(true, Ordering::Relaxed);
             i.cancel = Arc::default();
             i.load += 1;
             i.path = PathBuf::new();
+            i.packed = packed;
             i.search = Some(label);
             i.limited = false;
             i.spec = spec;
@@ -293,11 +306,21 @@ impl Session {
         };
         let mut all: Vec<Entry> = Vec::new();
         let mut next_partial = Instant::now() + PARTIAL_AFTER;
-        let result = list_dir(&path, 1024, &|| cancel.load(Ordering::Relaxed), &mut |mut batch| {
+        let number = |batch: &mut Vec<Entry>| {
             let first = self.next_id.fetch_add(batch.len() as u32, Ordering::Relaxed);
             for (k, e) in batch.iter_mut().enumerate() {
                 e.id = first + k as u32;
             }
+        };
+        let result = if let Some((file, inside)) = packed::split(&path) {
+            let read = packed::open(&file).map_err(|e| e.to_string());
+            read.and_then(|p| p.list(&inside).ok_or_else(|| "This folder isn't in the archive any more.".into())).map(|mut list| {
+                number(&mut list);
+                all = list;
+            })
+        } else {
+            let read = list_dir(&path, 1024, &|| cancel.load(Ordering::Relaxed), &mut |mut batch| {
+            number(&mut batch);
             all.append(&mut batch);
             if !soft && Instant::now() >= next_partial {
                 let began = Instant::now();
@@ -305,10 +328,12 @@ impl Session {
                 // showing progress never takes more than a small part of the time
                 next_partial = Instant::now() + (began.elapsed() * 8).max(PARTIAL_AFTER);
             }
-        });
-        if result == Err(ListError::Cancelled) {
-            return;
-        }
+            });
+            if read == Err(ListError::Cancelled) {
+                return;
+            }
+            read.map_err(|e| e.to_string())
+        };
         if soft {
             let old = self.inner.lock().entries.clone();
             let known: HashMap<(&str, bool), u32> = old.iter().filter(|e| e.raw.is_none()).map(|e| ((e.name.as_str(), e.is_dir()), e.id)).collect();
@@ -328,7 +353,7 @@ impl Session {
             // a list that stopped halfway must not look complete
             all.clear();
         }
-        self.publish(load, Arc::new(all), false, result.err().map(|e| e.to_string()));
+        self.publish(load, Arc::new(all), false, result.err());
     }
 
     fn publish(&self, load: u64, entries: Arc<Vec<Entry>>, loading: bool, error: Option<String>) {
@@ -456,14 +481,14 @@ impl Session {
         (!found.is_empty() && found.len() == wanted.len()).then_some(found)
     }
 
-    fn watch(self: &Arc<Self>, path: &Path) {
+    fn watch(self: &Arc<Self>, path: &Path, dir: &Path) {
         *self.watcher.lock() = None;
         let (tx, rx) = mpsc::channel::<()>();
         let made = notify::recommended_watcher(move |_| {
             let _ = tx.send(());
         });
         let Ok(mut w) = made else { return };
-        if w.watch(path, RecursiveMode::NonRecursive).is_err() {
+        if w.watch(dir, RecursiveMode::NonRecursive).is_err() {
             return; // some network drives can't be watched; F5 still works
         }
         let weak = Arc::downgrade(self);

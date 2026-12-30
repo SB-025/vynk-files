@@ -12,6 +12,7 @@ use crate::ask::Ask;
 use crate::entry::Entry;
 use crate::index::Index;
 use crate::listing::list_dir;
+use crate::packed;
 use crate::places;
 
 const REPARSE: u32 = 0x400;
@@ -59,6 +60,12 @@ struct Queue {
 /// Returns true when it stopped at [`MAX_HITS`].
 pub fn run(scope: &Scope, index: Option<&Index>, query: &Ask, hidden: bool, cancelled: &(dyn Fn() -> bool + Sync), on_hits: &mut dyn FnMut(Vec<Entry>)) -> bool {
     let skip: Vec<String> = scope.skip.iter().map(|p| key(p)).collect();
+    if let Some((file, inside)) = scope.stages.first().and_then(|s| packed::split(s.first()?)) {
+        if let Ok(p) = packed::open(&file) {
+            on_hits(p.find(&inside, query));
+        }
+        return false;
+    }
     let found = Mutex::new(Vec::new());
     let total = AtomicUsize::new(0);
     let stop = || cancelled() || total.load(Ordering::Relaxed) >= MAX_HITS;
