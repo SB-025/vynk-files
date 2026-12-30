@@ -34,6 +34,7 @@ run("tools", 9353, (h) => {
   const r = await recents();
   await p.waitForTimeout(900);
   await shot(p, "recent");
+  ok("the list is below the box", await p.evaluate(() => document.querySelector(".recents").getBoundingClientRect().top >= document.querySelector(".home .filter").getBoundingClientRect().bottom));
   ok("recent files", r.includes("b.txt") && r.includes("bill.pdf") && !r.includes("setup.exe"), r.join());
   await box.fill("bil");
   ok("typing narrows them", (await recents()).join() === "bill.pdf");
