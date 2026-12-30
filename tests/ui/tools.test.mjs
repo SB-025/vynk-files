@@ -36,6 +36,13 @@ run("tools", 9353, (h) => {
   await p.locator(".usage").first().click();
   ok("looks inside", await until(async () => /deep/.test(await p.locator(".usage").first().innerText().catch(() => ""))));
   await shot(p, "space");
+  await p.getByRole("tab", { name: "File types" }).click();
+  const kindRows = () => p.locator(".usage.kind").allInnerTexts().catch(() => []);
+  ok("file types of this folder only", await until(async () => (await kindRows()).length === 2 && /App and game data/.test((await kindRows())[0])), (await kindRows()).join(" / "));
+  await p.locator(".usage.kind").first().click();
+  ok("opens a type", /\.bin/.test(await p.locator(".inside").innerText()) && /a\.bin/.test(await p.locator(".inside .large").first().innerText()));
+  await p.locator(".dialog").getByRole("button", { name: "Up", exact: true }).click();
+  ok("goes up in file types", await until(async () => (await kindRows()).some((t) => /Zip files/.test(t))));
   await p.getByRole("button", { name: "Close", exact: true }).click();
 
   await p.getByText("Duplicate files", { exact: true }).click();

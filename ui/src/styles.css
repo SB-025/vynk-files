@@ -163,6 +163,32 @@ button.usage:hover { background: var(--hover); }
 .usage > :last-child { text-align: right; }
 .usage i { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .usage i b { display: block; height: 100%; background: var(--accent); }
+.tabs2 { display: flex; align-self: flex-start; gap: 2px; padding: 3px; margin-bottom: 10px; border-radius: 9px; background: var(--bg); }
+.tabs2 button { padding: 4px 14px; border-radius: 7px; color: var(--soft); }
+.tabs2 [aria-selected="true"] { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px #0003; }
+/* one colour for each sort of file; told apart by colour-blind people too, next to each other in this order */
+.k-video { --k: light-dark(#257de0, #338ced); }
+.k-picture { --k: light-dark(#f47230, #e76624); }
+.k-music { --k: light-dark(#00b894, #00a888); }
+.k-document { --k: light-dark(#f2a600, #d28e05); }
+.k-archive { --k: light-dark(#ee7fac, #e24d8b); }
+.k-code { --k: light-dark(#008a17, #0aac23); }
+.k-data { --k: light-dark(#6a4ce2, #9887ef); }
+.k-app { --k: light-dark(#ec4647, #eb6263); }
+.k-other { --k: light-dark(#8a9696, #75838a); }
+.share { display: flex; gap: 2px; height: 22px; margin: 2px 8px 12px; border-radius: 5px; overflow: hidden; }
+.share i { flex: 0 1 0; min-width: 3px; background: var(--k); cursor: pointer; transition: opacity 0.12s; }
+.share.over i:not(.on) { opacity: 0.35; }
+.usage.kind { grid-template-columns: 20px minmax(0, 1fr) 72px 72px; }
+.usage.kind.on { background: var(--hover); }
+.usage.kind > :nth-child(3) { text-align: right; color: var(--soft); }
+.usage.kind em { display: inline-block; width: 11px; height: 11px; margin-right: 9px; border-radius: 3px; background: var(--k); }
+.usage.kind svg { color: var(--soft); transition: transform 0.12s; }
+.usage.kind[aria-expanded="true"] svg { transform: rotate(90deg); }
+.inside { margin: 0 0 8px 20px; }
+.inside h2 { margin: 8px 8px 2px; font-size: 12px; font-weight: 600; color: var(--soft); }
+.inside .usage i b { background: var(--k); }
+.usage.large { grid-template-columns: 20px minmax(0, 1fr) 72px; }
 .twins { border-top: 1px solid var(--line); padding: 10px 0; }
 .twins > div { display: flex; justify-content: space-between; color: var(--soft); padding-bottom: 4px; }
 .twins label { display: flex; align-items: center; gap: 10px; padding: 3px 0; min-width: 0; }

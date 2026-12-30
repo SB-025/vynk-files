@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
 use vynk_core::archive::{self, ZipError};
 use vynk_core::ask::Ask;
 use vynk_core::brain::Helper;
-use vynk_core::disk::{self, Space, SpaceView, Twins};
+use vynk_core::disk::{self, Space, KindRow, SpaceView, Twins};
 use vynk_core::library::{Info, Library, Settings, Version};
 use vynk_core::ops::{self, OpError, Transfer, Ui};
 use vynk_core::places::{Drive, Place};
@@ -407,6 +407,12 @@ fn view_space(found: State<'_, Found>, node: u32) -> Option<SpaceView> {
     found.space.lock().as_ref()?.view(node)
 }
 
+/// What sorts of files fill a folder that was read.
+#[tauri::command]
+async fn view_types(app: AppHandle, node: u32) -> Res<Option<Vec<KindRow>>> {
+    blocking(move || app.state::<Found>().space.lock().as_ref()?.types(node)).await
+}
+
 /// Finds files that are there more than once, in a folder or, without one, in all of the user's own.
 #[tauri::command]
 async fn find_twins(app: AppHandle, path: String, id: u32) -> Res<Option<Vec<Twins>>> {
@@ -684,7 +690,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_folder, search, stop, resolve, close_tab, refresh, set_view, rows, range, resync, locate, find_prefix, home, open_file, new_folder, rename, recycle, copy, paste,
             drop_files, windows_menu, drag_out, send_to, undo, preview_text, explain, library, set_library,
-            forget_versions, versions, bring_back, cancel, zip, read_space, view_space, find_twins, recycle_twins, drop_found, quit
+            forget_versions, versions, bring_back, cancel, zip, read_space, view_space, view_types, find_twins, recycle_twins, drop_found, quit
         ])
         .run(tauri::generate_context!())
         .expect("VynK Files could not start");

@@ -7,6 +7,7 @@ pub mod clipboard;
 pub mod disk;
 pub mod entry;
 pub mod extract;
+mod kinds;
 pub mod library;
 pub mod listing;
 pub mod ops;

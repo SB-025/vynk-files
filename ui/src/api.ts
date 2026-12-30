@@ -10,6 +10,7 @@ export type HomeInfo = { places: Place[]; drives: Drive[] };
 export type Library = { settings: { smart: boolean; history: boolean }; doing: "" | "looking" | "reading" | "learning"; left: number; files: number; versions: number; stored: number; problem: string | null };
 export type Version = { id: number; name: string; size: number; modified: number; current: boolean };
 export type SpaceRow = { id: number; name: string; dir: boolean; size: number; files: number };
+export type KindRow = { kind: string; size: number; files: number; types: { ending: string; size: number; files: number }[]; largest: { path: string; size: number }[] };
 export type SpaceView = { path: string; size: number; files: number; parent: number | null; rows: SpaceRow[]; rest: number };
 export type Twins = { size: number; files: { id: number; path: string; modified: number }[] };
 /** What a file operation did. `lost` items replaced something or were deleted for good. */
@@ -52,6 +53,7 @@ export const api = {
   cancel: (id: number) => invoke<void>("cancel", { id }),
   zip: (tab: number, ids: number[], unpack: boolean, id: number) => invoke<string | null>("zip", { tab, ids, unpack, id }),
   readSpace: (path: string, id: number) => invoke<SpaceView | null>("read_space", { path, id }),
+  viewTypes: (node: number) => invoke<KindRow[] | null>("view_types", { node }),
   viewSpace: (node: number) => invoke<SpaceView | null>("view_space", { node }),
   findTwins: (path: string, id: number) => invoke<Twins[] | null>("find_twins", { path, id }),
   recycleTwins: (ids: number[]) => invoke<Outcome>("recycle_twins", { ids }),

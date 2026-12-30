@@ -1,7 +1,7 @@
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Say } from "./App";
-import { api, type Drive, type Twins } from "./api";
+import { api, type Drive, type KindRow, type Twins } from "./api";
 import { count, parent, size, title, when } from "./format";
 import { FileIcon } from "./icons";
 import { nextJob, useStep } from "./job";
@@ -45,16 +45,93 @@ function useJob<T>(key: string, f: (job: number) => Promise<T>, say: Say): [T | 
   return [value, job, setValue];
 }
 
+const kinds: [string, string][] = [
+  ["video", "Videos"],
+  ["picture", "Pictures"],
+  ["music", "Music and sound"],
+  ["document", "Documents"],
+  ["archive", "Zip files and disc images"],
+  ["code", "Code and web files"],
+  ["data", "App and game data"],
+  ["app", "Apps and Windows files"],
+  ["other", "Everything else"],
+];
+const kindName = new Map(kinds);
+const share = (part: number, all: number) => {
+  const p = (part / all) * 100;
+  return p < 1 ? "under 1%" : `${Math.round(p)}%`;
+};
+const files = (n: number) => `${count(n)} ${n === 1 ? "file" : "files"}`;
+
+/** Which sorts of files fill a folder: one bar for all of it, and a row for each that opens. */
+function Types({ rows, go }: { rows: KindRow[]; go: (path: string) => void }) {
+  const [open, setOpen] = useState("");
+  const [over, setOver] = useState("");
+  const all = rows.reduce((n, r) => n + r.size, 0);
+  // always in the same order, so a colour and its place mean the same in every folder
+  const parts = kinds.flatMap(([k]) => rows.filter((r) => r.kind === k));
+  const toggle = (k: string) => setOpen(open === k ? "" : k);
+  return (
+    <>
+      <div className={over ? "share over" : "share"} aria-hidden onMouseLeave={() => setOver("")}>
+        {parts.map((r) => (
+          <i key={r.kind} className={`k-${r.kind}${over === r.kind ? " on" : ""}`} style={{ flexGrow: r.size / all }} title={`${kindName.get(r.kind)}: ${size(r.size)}, ${share(r.size, all)}`} onMouseEnter={() => setOver(r.kind)} onClick={() => toggle(r.kind)} />
+        ))}
+      </div>
+      {rows.map((r) => (
+        <div key={r.kind} className={`k-${r.kind}`}>
+          <button className={over === r.kind ? "usage kind on" : "usage kind"} aria-expanded={open === r.kind} onMouseEnter={() => setOver(r.kind)} onMouseLeave={() => setOver("")} onClick={() => toggle(r.kind)}>
+            <ChevronRight size={16} />
+            <span><em />{kindName.get(r.kind)} <small>{files(r.files)}</small></span>
+            <span>{share(r.size, all)}</span>
+            <span>{size(r.size)}</span>
+          </button>
+          {open === r.kind && (
+            <div className="inside">
+              {r.types.map((t) => (
+                <div key={t.ending} className="usage">
+                  <span />
+                  <span>{t.ending ? `.${t.ending}` : "No file type"} <small>{files(t.files)}</small></span>
+                  <i><b style={{ width: `${(t.size / r.size) * 100}%` }} /></i>
+                  <span>{size(t.size)}</span>
+                </div>
+              ))}
+              {r.largest.length > 0 && <h2>Largest files</h2>}
+              {r.largest.map((f) => (
+                <button key={f.path} className="usage large" title={`${f.path}\nShow in its folder`} onClick={() => go(parent(f.path))}>
+                  <FileIcon name={title(f.path)} dir={false} />
+                  <span>{title(f.path)} <small>{parent(f.path)}</small></span>
+                  <span>{size(f.size)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
+    </>
+  );
+}
+
 export function Space({ path, drives, close, say, go }: Props & { drives: Drive[] }) {
   const [base, setBase] = useState(path);
   const [view, job, setView] = useJob(base, (id) => (base ? api.readSpace(base, id) : Promise.resolve(null)), say);
   const step = useStep(job);
-  const open = (id: number) => api.viewSpace(id).then((v) => v && setView(v), say);
+  const [node, setNode] = useState(0);
+  const [byType, setByType] = useState(false);
+  const [types, setTypes] = useState<KindRow[] | null>(null);
+  const open = (id: number) => api.viewSpace(id).then((v) => v && (setNode(id), setView(v)), say);
+  useEffect(() => {
+    setTypes(null);
+    if (!byType || !view) return;
+    let gone = false;
+    api.viewTypes(node).then((t) => gone || setTypes(t), (e) => gone || say(e));
+    return () => void (gone = true);
+  }, [byType, view]);
   const top = view?.rows[0]?.size ?? 1;
   return (
     <Sheet name="What takes up space" close={close}>
       <div className="trail">
-        <select aria-label="Where" value={base} onChange={(e) => setBase(e.target.value)}>
+        <select aria-label="Where" value={base} onChange={(e) => (setNode(0), setBase(e.target.value))}>
           {!drives.some((d) => d.path === base) && <option value={base}>{title(base)}</option>}
           {drives.map((d) => <option key={d.path} value={d.path}>{d.name}</option>)}
         </select>
@@ -67,9 +144,15 @@ export function Space({ path, drives, close, say, go }: Props & { drives: Drive[
           </>
         )}
       </div>
+      <div className="tabs2" role="tablist">
+        <button role="tab" aria-selected={!byType} onClick={() => setByType(false)}>Folders</button>
+        <button role="tab" aria-selected={byType} onClick={() => setByType(true)}>File types</button>
+      </div>
       <div className="scroll">
         {!view ? (
           <p role="status">Adding up sizes… {step && `${count(step.done)} files so far`}</p>
+        ) : byType && view.size > 0 ? (
+          types && <Types key={view.path} rows={types} go={go} />
         ) : (
           <>
             {view.rows.map((r) => {

@@ -16,4 +16,9 @@ run("speed", 9354, () => {}, async ({ p, ok, until }) => {
   });
   ok("stays responsive", steps < 100, `${steps.toFixed(0)} ms`);
   await shot(p, "drive");
+  const a = Date.now();
+  await p.getByRole("tab", { name: "File types" }).click();
+  ok("file types of the whole drive", await until(async () => (await p.locator(".usage.kind").count()) > 5), `${Date.now() - a} ms`);
+  await p.locator(".usage.kind").first().click();
+  await shot(p, "types");
 });

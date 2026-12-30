@@ -10,6 +10,7 @@ use rayon::prelude::*;
 use serde::Serialize;
 
 use crate::entry::Entry;
+use crate::kinds::{KINDS, ending, kind};
 use crate::library::{ONLINE_ONLY, REPARSE, millis, skipped};
 use crate::listing::list_dir;
 use crate::paths::verbatim;
@@ -34,6 +35,48 @@ struct Node {
 pub struct Space {
     base: PathBuf,
     nodes: Vec<Node>,
+    endings: Vec<Box<str>>,
+    /// Per folder: what the files right in it add up to, by ending.
+    sums: Vec<Sum>,
+}
+
+struct Sum {
+    dir: u32,
+    ending: u32,
+    size: u64,
+    files: u32,
+}
+
+/// What is gathered while the folders are read.
+#[derive(Default)]
+struct Found {
+    nodes: Vec<Node>,
+    endings: HashMap<Box<str>, u32>,
+    sums: Vec<Sum>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TypeRow {
+    /// Empty for files without one.
+    pub ending: String,
+    pub size: u64,
+    pub files: u32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LargeFile {
+    pub path: PathBuf,
+    pub size: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct KindRow {
+    pub kind: &'static str,
+    pub size: u64,
+    pub files: u32,
+    /// The endings that take the most.
+    pub types: Vec<TypeRow>,
+    pub largest: Vec<LargeFile>,
 }
 
 #[derive(Debug, Serialize)]
@@ -61,13 +104,14 @@ const LARGE: u64 = 1 << 20;
 
 impl Space {
     pub fn read(base: &Path, going: Going) -> Option<Self> {
-        let nodes = Mutex::new(vec![Node { parent: 0, name: "".into(), size: 0, files: 0, dir: true }]);
+        let found = Mutex::new(Found { nodes: vec![Node { parent: 0, name: "".into(), size: 0, files: 0, dir: true }], ..Default::default() });
         let seen = AtomicU64::new(0);
-        fn visit<'s>(s: &rayon::Scope<'s>, dir: PathBuf, id: u32, nodes: &'s Mutex<Vec<Node>>, seen: &'s AtomicU64, going: Going<'s>) {
+        fn visit<'s>(s: &rayon::Scope<'s>, dir: PathBuf, id: u32, found: &'s Mutex<Found>, seen: &'s AtomicU64, going: Going<'s>) {
             if !going(seen.load(Ordering::Relaxed)) {
                 return;
             }
             let (mut size, mut files, mut own) = (0u64, 0u32, Vec::new());
+            let mut types: HashMap<String, (u64, u32)> = HashMap::new();
             // a folder that may not be read counts as empty
             let _ = list_dir(&dir, 4096, &|| false, &mut |batch| {
                 for e in batch {
@@ -78,9 +122,12 @@ impl Space {
                         continue;
                     }
                     files += 1;
+                    let sum = types.entry(ending(&e.name)).or_default();
+                    sum.1 += 1;
                     if e.attrs & ONLINE_ONLY != 0 {
                         continue; // takes no space here
                     }
+                    sum.0 += e.size;
                     if e.size >= LARGE {
                         own.push((PathBuf::new(), Node { parent: id, name: e.name.into(), size: e.size, files: 0, dir: false }));
                     } else {
@@ -89,7 +136,13 @@ impl Space {
                 }
             });
             seen.fetch_add(files as u64, Ordering::Relaxed);
-            let mut all = nodes.lock();
+            let mut lock = found.lock();
+            let Found { nodes: all, endings, sums } = &mut *lock;
+            for (e, (size, files)) in types {
+                let next = endings.len() as u32;
+                let ending = *endings.entry(e.into()).or_insert(next);
+                sums.push(Sum { dir: id, ending, size, files });
+            }
             all[id as usize].size += size;
             all[id as usize].files += files;
             let mut inside = Vec::new();
@@ -99,23 +152,27 @@ impl Space {
                 }
                 all.push(node);
             }
-            drop(all);
+            drop(lock);
             for (path, id) in inside {
-                s.spawn(move |s| visit(s, path, id, nodes, seen, going));
+                s.spawn(move |s| visit(s, path, id, found, seen, going));
             }
         }
-        pool()?.scope(|s| visit(s, base.into(), 0, &nodes, &seen, going));
+        pool()?.scope(|s| visit(s, base.into(), 0, &found, &seen, going));
         if !going(seen.load(Ordering::Relaxed)) {
             return None;
         }
-        let mut nodes = nodes.into_inner();
+        let Found { mut nodes, endings: numbers, sums } = found.into_inner();
+        let mut endings = vec![Box::default(); numbers.len()];
+        for (e, i) in numbers {
+            endings[i as usize] = e;
+        }
         // whatever is inside comes after the folder it is in
         for i in (1..nodes.len()).rev() {
             let (size, files, parent) = (nodes[i].size, nodes[i].files, nodes[i].parent as usize);
             nodes[parent].size += size;
             nodes[parent].files += files;
         }
-        Some(Self { base: base.into(), nodes })
+        Some(Self { base: base.into(), nodes, endings, sums })
     }
 
     pub fn path(&self, id: u32) -> Option<PathBuf> {
@@ -129,6 +186,45 @@ impl Space {
         let mut p = self.base.clone();
         p.extend(names.into_iter().rev());
         Some(p)
+    }
+
+    /// What sorts of files fill a folder and everything in it, the largest first.
+    pub fn types(&self, id: u32) -> Option<Vec<KindRow>> {
+        self.nodes.get(id as usize).filter(|n| n.dir)?;
+        // a folder comes before whatever is inside
+        let mut inside = vec![false; self.nodes.len()];
+        inside[id as usize] = true;
+        for i in id as usize + 1..self.nodes.len() {
+            inside[i] = inside[self.nodes[i].parent as usize];
+        }
+        let mut by_ending = vec![(0u64, 0u32); self.endings.len()];
+        for s in self.sums.iter().filter(|s| inside[s.dir as usize]) {
+            by_ending[s.ending as usize].0 += s.size;
+            by_ending[s.ending as usize].1 += s.files;
+        }
+        let mut rows: Vec<KindRow> = KINDS.iter().map(|&kind| KindRow { kind, size: 0, files: 0, types: Vec::new(), largest: Vec::new() }).collect();
+        for (e, (size, files)) in self.endings.iter().zip(by_ending).filter(|(_, s)| s.1 > 0) {
+            let row = &mut rows[kind(e)];
+            row.size += size;
+            row.files += files;
+            row.types.push(TypeRow { ending: e.to_string(), size, files });
+        }
+        let mut large: Vec<usize> = (0..self.nodes.len()).filter(|&i| inside[i] && !self.nodes[i].dir).collect();
+        large.sort_by_key(|&i| std::cmp::Reverse(self.nodes[i].size));
+        for i in large {
+            let n = &self.nodes[i];
+            let row = &mut rows[kind(&ending(&n.name))];
+            if row.largest.len() < 5 {
+                row.largest.push(LargeFile { path: self.path(i as u32)?, size: n.size });
+            }
+        }
+        rows.retain(|r| r.size > 0);
+        rows.sort_by_key(|r| std::cmp::Reverse(r.size));
+        for r in &mut rows {
+            r.types.sort_by_key(|t| std::cmp::Reverse(t.size));
+            r.types.truncate(8);
+        }
+        Some(rows)
     }
 
     /// The largest things in a folder, the largest first.
@@ -283,6 +379,26 @@ mod tests {
         let big = s.view(b.rows[0].id).unwrap().rows[0].id;
         assert_eq!(s.path(big).unwrap(), d.path().join("a").join("b").join("big"));
         assert!(Space::read(d.path(), &|_| false).is_none());
+    }
+
+    #[test]
+    fn adds_up_types() {
+        let d = tempfile::tempdir().unwrap();
+        fs::create_dir_all(d.path().join("a/b")).unwrap();
+        fs::create_dir_all(d.path().join("c")).unwrap();
+        fs::write(d.path().join("a/b/film.MP4"), vec![0; 3 << 20]).unwrap();
+        fs::write(d.path().join("a/clip.mkv"), vec![0; 100]).unwrap();
+        fs::write(d.path().join("c/film.mp4"), vec![0; 10]).unwrap();
+        fs::write(d.path().join("c/none"), vec![0; 7]).unwrap();
+        let s = Space::read(d.path(), &|_| true).unwrap();
+        let all = s.types(0).unwrap();
+        let v = s.view(0).unwrap();
+        assert_eq!((all.iter().map(|k| k.size).sum::<u64>(), all.iter().map(|k| k.files).sum::<u32>()), (v.size, v.files));
+        assert_eq!((all[0].kind, all[0].size, all[0].files, all[0].types[0].ending.as_str(), all[0].types[0].files), ("video", (3 << 20) + 110, 3, "mp4", 2));
+        assert_eq!((all[0].largest.len(), &all[0].largest[0].path), (1, &d.path().join("a").join("b").join("film.MP4")));
+        assert_eq!((all[1].kind, all[1].size), ("other", 7));
+        let a = s.types(v.rows.iter().find(|r| r.name == "a").unwrap().id).unwrap();
+        assert_eq!((a.len(), a[0].size, a[0].types.len()), (1, (3 << 20) + 100, 2), "only what is in that folder");
     }
 
     #[test]
