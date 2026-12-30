@@ -246,8 +246,10 @@ mod tests {
             assert!(Command::new(r"C:\Windows\System32\tar.exe").current_dir(d.path()).args(["-a", "-c", "-f", name, "top"]).status().unwrap().success());
             let before = fs::read(&file).unwrap();
             let h = History::default();
+            let binned = std::cell::RefCell::new(Vec::new());
             let go = |c: Change| {
                 let pairs = change(&file, &c, Ui::Silent, &mut |_, _| true).unwrap_or_else(|e| panic!("{name}: {e}"));
+                binned.borrow_mut().push(pairs[0].1.parent().unwrap().to_path_buf());
                 h.add(Kind::Edit, pairs);
             };
             let list = |dir: &str| {
@@ -278,6 +280,15 @@ mod tests {
             assert_eq!(list("top").len(), 4);
             h.undo(Ui::Silent).unwrap();
             assert!(!fs::read_dir(d.path()).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("vynk-new")));
+            // what this test left in the Recycle Bin, told by the original path in each item's record
+            let mark: Vec<u8> = file.as_os_str().to_string_lossy().encode_utf16().flat_map(u16::to_le_bytes).collect();
+            for e in fs::read_dir(&binned.borrow()[0]).unwrap().flatten() {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if n.starts_with("$I") && fs::read(e.path()).is_ok_and(|b| b.windows(mark.len()).any(|w| w == mark)) {
+                    let _ = fs::remove_file(e.path().with_file_name(n.replacen("$I", "$R", 1)));
+                    let _ = fs::remove_file(e.path());
+                }
+            }
         }
         // links can't be packed again, so nothing may be changed
         let mut t = tar::Builder::new(fs::File::create(p("links.tar")).unwrap());
