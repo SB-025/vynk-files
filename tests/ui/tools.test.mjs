@@ -105,16 +105,16 @@ run("tools", 9353, (h) => {
   await p.getByRole("button", { name: "Close", exact: true }).click();
 
   await p.locator(".side.foot").click();
-  await p.locator("select").selectOption("dark");
+  await p.locator('select[aria-label="Appearance"]').selectOption("dark");
   // the colours themselves, not just the setting
   const colours = () => p.evaluate(() => [getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.documentElement).color].map((c) => c.match(/[\d.]+/g).slice(0, 3).reduce((a, b) => a + Number(b), 0)));
   const [darkBack, darkText] = await colours();
-  await p.locator("select").selectOption("light");
+  await p.locator('select[aria-label="Appearance"]').selectOption("light");
   const [lightBack, lightText] = await colours();
   ok("dark and light", darkBack < 150 && darkText > 600 && lightBack > 600 && lightText < 200, [darkBack, darkText, lightBack, lightText].join());
   await p.waitForTimeout(300);
   await shot(p, "light");
-  await p.locator("select").selectOption("dark");
+  await p.locator('select[aria-label="Appearance"]').selectOption("dark");
   await p.getByLabel("Animated text").uncheck();
   ok("text can stand still", await p.evaluate(() => getComputedStyle(document.querySelector(".dialog h1 .letters span span")).animationName) === "none");
   await p.getByLabel("Animated text").check();

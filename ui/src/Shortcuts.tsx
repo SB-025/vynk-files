@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useEffect, useReducer, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { all, changed, choose, clear, type Command, keysOf, nameOf, pressed, reset, unfit } from "./keys";
@@ -20,29 +21,29 @@ export default function Shortcuts({ close }: { close: () => void }) {
     const why = unfit(keys);
     if (why) return setNote(why);
     const before = choose(waiting, keys);
-    setNote(before ? `${keys} was “${nameOf(before)}” until now.` : "");
+    setNote(before ? t("{0} was “{1}” until now.", keys, nameOf(before)) : "");
     setWaiting(null);
   };
   return (
     <div className="veil peek" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="dialog wide" role="dialog" aria-label="Keyboard shortcuts" tabIndex={-1} ref={box} onKeyDown={key}>
-        <Heading text="Keyboard shortcuts" />
-        <p>Click one, then press the new keys.</p>
+      <div className="dialog wide" role="dialog" aria-label={t("Keyboard shortcuts")} tabIndex={-1} ref={box} onKeyDown={key}>
+        <Heading text={t("Keyboard shortcuts")} />
+        <p>{t("Click one, then press the new keys.")}</p>
         <div className="scroll">
           {all.map((c) => (
             <div key={c} className="shortcut">
               <span>{nameOf(c)}</span>
-              <button className={waiting === c ? "plain on" : "plain"} aria-label={`Keys for ${nameOf(c)}`} onClick={() => (setNote(""), setWaiting(c))} onBlur={() => setWaiting((w) => (w === c ? null : w))}>
-                {waiting === c ? "Press the keys…" : keysOf(c).join(" or ") || "None"}
+              <button className={waiting === c ? "plain on" : "plain"} aria-label={t("Keys for {0}", nameOf(c))} onClick={() => (setNote(""), setWaiting(c))} onBlur={() => setWaiting((w) => (w === c ? null : w))}>
+                {waiting === c ? t("Press the keys…") : keysOf(c).join(` ${t("or")} `) || t("None")}
               </button>
-              <button className="icon" aria-label={`No keys for ${nameOf(c)}`} title="No keys for this" disabled={!keysOf(c).length} onClick={() => (clear(c), redraw(), box.current?.focus())}><X size={14} /></button>
+              <button className="icon" aria-label={t("No keys for {0}", nameOf(c))} title={t("No keys for this")} disabled={!keysOf(c).length} onClick={() => (clear(c), redraw(), box.current?.focus())}><X size={14} /></button>
             </div>
           ))}
         </div>
         <div className="end">
           <span role="status">{note}</span>
-          <button className="plain" disabled={!changed()} onClick={() => (reset(), setNote(""), redraw(), box.current?.focus())}>All as at first</button>
-          <button className="plain" onClick={close}>Close</button>
+          <button className="plain" disabled={!changed()} onClick={() => (reset(), setNote(""), redraw(), box.current?.focus())}>{t("All as at first")}</button>
+          <button className="plain" onClick={close}>{t("Close")}</button>
         </div>
       </div>
     </div>

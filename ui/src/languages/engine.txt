@@ -1,0 +1,108 @@
+Undid the rename.
+Undid the rename of {0}.
+Undid the copy of {0}. The copies are in the Recycle Bin.
+Moved {0} back.
+Moved {0} again.
+Moved {0} to the Recycle Bin again.
+Moved it to the Recycle Bin.
+Copied {0} again.
+Renamed {0} again.
+Restored {0}.
+Brought it back.
+Removed the new folder.
+Made the folder again.
+Changed the archive again.
+The archive is as it was before.
+The earlier archive is back.
+There's nothing to undo.
+There's nothing to redo.
+{0} of {1} undone. {2}
+{0} of {1} done again. {2}
+{0} of {1} restored. {2}
+The new folder isn't empty any more, so it was kept.
+The original was changed by someone else meanwhile, so it wasn't replaced. Your version is still open; save it under another name.
+The operation stopped unexpectedly.
+Nothing is selected.
+"{0}" already exists in this folder.
+"{0}" can't be put inside itself.
+"{0}" ends with a dot or a space. Windows would act on a different file, so nothing was done.
+"{0}" was moved or deleted since, so it can't be put back.
+There's another "{0}" in its place now.
+The folder "{0}" was in doesn't exist any more.
+A name can't be empty.
+Couldn't find a free name for the new folder.
+There are too many files of that name already.
+This is a folder.
+This folder isn't there any more.
+This isn't there any more, or was moved.
+Windows didn't allow this change: {0}
+It isn't in the Recycle Bin any more.
+This can't be done in the Recycle Bin.
+{0} of {1} couldn't be deleted. Another program may be using them.
+{0} moved or renamed since, so nothing was deleted.
+This archive doesn't exist any more, or was moved.
+This file isn't an archive, or it is damaged.
+This archive is damaged, or a part of it is missing.
+This archive can't be read, or is damaged: {0}
+This archive can't be read: {0}
+This zip file can't be read: {0}
+This zip file can't be changed: {0}
+The archive couldn't be changed: {0}
+"{0}" couldn't be unpacked: {1}
+"{0}" couldn't be added: {1}
+"{0}" couldn't be converted: {1}
+There isn't enough free space to unpack this.
+This archive holds paths that lead outside its folder, so it wasn't opened. It may be harmful.
+This archive uses a kind of packing VynK Files can't read. Try the program it was made with.
+This archive has a password. What you add wouldn't be protected by it, so nothing was changed.
+RAR files can only be changed with WinRAR. Use Unpack all, then make a zip file.
+Nothing would be left in this archive. Delete the archive itself instead.
+This disc image can't be opened. It may be damaged, or open in another program. ({0})
+Windows can't read this kind of sound or film.
+VynK Files can't make this kind of file.
+This version isn't there any more.
+This version is damaged.
+The server can't be reached. Check the address and your internet connection.
+The server didn't accept the name or the password.
+The server doesn't allow this.
+This server isn't the one you connected to before: its identity has changed. Nothing was sent. If you know why, remove the connection and make it again.
+The sign-in is no longer valid. Remove this connection and make it again.
+There is already a connection called "{0}".
+The connection reports: {0}
+The download didn't work: {0}
+Type the server's address, such as files.example.com.
+The port is a number from 1 to 65535.
+The phone isn't connected, or this isn't on it any more. Unlock it and choose "File transfer" on its screen.
+Not everything could be copied from the phone. Unlock it and try again.
+Open the phone's storage first.
+File history is paused: this drive has less than 5 GB free.
+Search by meaning isn't ready: its language model couldn't be downloaded or started. Trying again in a few minutes. Search by words works.
+A condition is still empty.
+A number is missing.
+Choose a folder on this PC to look after.
+Choose the folder to move files to.
+Choose a kind of file.
+Say which files the rule is for.
+A rule can't recycle every file. Say which ones.
+The files are in that folder already.
+Rules don't work on a whole drive or on folders of Windows and programs.
+The new name needs {name} in it, or all files would be called the same.
+The rules couldn't be saved: {0}
+Turn on sending between PCs first.
+Choose a folder on this PC for what arrives.
+There is no PC at this address.
+Another pairing is still going on.
+The other PC can't be reached. Is VynK Files open there, with sending between PCs turned on, and is it on the same network?
+The other PC isn't there. Open VynK Files on it.
+The other PC said no.
+The other PC said no. Try again in half a minute.
+{0} said no.
+The other PC doesn't answer any more.
+The other PC ended the connection.
+The connection to the other PC was lost.
+It was stopped on the other PC.
+There isn't enough room on the other PC.
+The two PCs aren't paired any more. Pair them again.
+Another PC answered in its place, so nothing was sent.
+The other PC's answer couldn't be understood. Both need the same version of VynK Files.
+On the other PC: {0}

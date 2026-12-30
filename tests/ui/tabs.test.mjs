@@ -24,7 +24,7 @@ run("tabs", 9357, (h) => {
   await menu("mine.txt", "Rename"); // closes with Escape
   await p.keyboard.press("Escape");
   await row("mine.txt").click({ button: "right" });
-  await p.locator('.menu [aria-label="Tag blue"]').click();
+  await p.locator('.menu [aria-label="Tag: Blue"]').click();
   ok("a tag shows", await until(async () => (await row("mine.txt").locator(".t-blue").count()) === 1));
   await row("mine.txt").click();
   await p.keyboard.press("F2");
@@ -91,6 +91,8 @@ run("tabs", 9357, (h) => {
   await p.locator(".tab", { hasText: "Music" }).click({ button: "right" });
   await p.locator(".menu").getByText("Pin", { exact: true }).click();
   ok("pins it first", await until(async () => (await tabs()).join() === "Music,Documents,Pictures"));
+  // a window that only loads again keeps its tabs anyway: a restart has forgotten them
+  await p.evaluate(() => sessionStorage.clear());
   await p.reload();
   await p.waitForSelector(".tab");
   ok("all come back after a restart", await until(async () => (await tabs()).join() === "Music,Documents,Pictures") && (await p.locator(".tab.pinned").count()) === 1);

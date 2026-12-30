@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Block } from "./api";
 import { size } from "./format";
@@ -92,7 +93,7 @@ export default function TreeMap({ top, path, names, open, show }: { top: Block; 
           </button>
         ))}
       </div>
-      <p className="about" aria-live="polite">{over ? <><b>{size(over.size)}</b> {where.get(over.id)}</> : "Point at a block to see what it is. Click a folder to go into it."}</p>
+      <p className="about" aria-live="polite">{over ? <><b>{size(over.size)}</b> {where.get(over.id)}</> : t("Point at a block to see what it is. Click a folder to go into it.")}</p>
       <div className="legend">{kinds.map(([k, name]) => <span key={k} className={`k-${k}`}><em />{name}</span>)}</div>
     </div>
   );

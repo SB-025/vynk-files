@@ -1,9 +1,11 @@
-const number = new Intl.NumberFormat();
-const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+import { locale, t, tn } from "./i18n";
+const number = new Intl.NumberFormat(locale);
+const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
 
 export const count = (n: number) => number.format(n);
-export const items = (n: number) => `${count(n)} ${n === 1 ? "item" : "items"}`;
+export const items = (n: number) => tn(n, "{0} item", "{0} items");
 
+const units = ["KB", "MB", "GB", "TB", "PB"];
 export function size(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   let v = bytes;
@@ -12,7 +14,7 @@ export function size(bytes: number): string {
     v /= 1024;
     u++;
   } while (v >= 999.5 && u < 4);
-  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${["KB", "MB", "GB", "TB", "PB"][u]}`;
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[u]}`;
 }
 
 /** Some files carry no date at all, which Windows stores as the year 1601. */
@@ -33,20 +35,22 @@ export const isFar = (path: string) => /^\\\\vynk\.(remote|phone|bin)\\/i.test(p
 export const isPlace = (path: string) => isFar(path) || path.split("\\").some(isArchive);
 
 const convertible: [RegExp, [string, string][]][] = [
-  [/\.(png|jpe?g|jfif|gif|webp|bmp|tiff?|heic|heif|avif|ico|cr2|nef|arw|dng)$/i, [["jpg", "JPG picture"], ["png", "PNG picture"], ["tiff", "TIFF picture"]]],
-  [/\.(mp3|wav|flac|m4a|aac|wma)$/i, [["mp3", "MP3 sound"], ["m4a", "M4A sound"], ["wav", "WAV sound"]]],
-  [/\.(mp4|mov|mkv|avi|wmv|m4v|webm|3gp)$/i, [["mp4", "MP4 film"], ["mp3", "MP3, only the sound"]]],
+  [/\.(png|jpe?g|jfif|gif|webp|bmp|tiff?|heic|heif|avif|ico|cr2|nef|arw|dng)$/i, [["jpg", t("JPG picture")], ["png", t("PNG picture")], ["tiff", t("TIFF picture")]]],
+  [/\.(mp3|wav|flac|m4a|aac|wma)$/i, [["mp3", t("MP3 sound")], ["m4a", t("M4A sound")], ["wav", t("WAV sound")]]],
+  [/\.(mp4|mov|mkv|avi|wmv|m4v|webm|3gp)$/i, [["mp4", t("MP4 film")], ["mp3", t("MP3, only the sound")]]],
 ];
 /** What a file can be made into: ending and name. */
 export const formsFor = (name: string) => (convertible.find(([e]) => e.test(name))?.[1] ?? []).filter(([to]) => !name.toLowerCase().endsWith(`.${to}`));
 
 /** The archives that can be made: ending and name. */
-export const archives: [string, string][] = [["zip", "Zip: opens everywhere"], ["7z", "7z: the smallest"], ["tar.zst", "tar.zst: the quickest"], ["tar.gz", "tar.gz: for Linux and Mac"], ["tar", "tar: not made smaller"]];
+export const archives: [string, string][] = [["zip", t("Zip: opens everywhere")], ["7z", t("7z: the smallest")], ["tar.zst", t("tar.zst: the quickest")], ["tar.gz", t("tar.gz: for Linux and Mac")], ["tar", t("tar: not made smaller")]];
 
 const groupWords: Record<string, string> = {
-  folders: "Folders", empty: "Empty", small: "Small (under 1 MB)", medium: "Medium (1 to 128 MB)", large: "Large (128 MB to 1 GB)", huge: "Huge (over 1 GB)", other: "Other files",
-  later: "In the future", today: "Today", yesterday: "Yesterday", "this week": "Earlier this week", "last week": "Last week", "this month": "Earlier this month", "last month": "Last month", "this year": "Earlier this year", "long ago": "Long ago",
+  folders: t("Folders"), empty: t("Empty"), small: t("Small (under 1 MB)"), medium: t("Medium (1 to 128 MB)"), large: t("Large (128 MB to 1 GB)"), huge: t("Huge (over 1 GB)"), other: t("Other files"),
+  later: t("In the future"), today: t("Today"), yesterday: t("Yesterday"), "this week": t("Earlier this week"), "last week": t("Last week"), "this month": t("Earlier this month"), "last month": t("Last month"), "this year": t("Earlier this year"), "long ago": t("Long ago"),
 };
+/** "Red" */
+export const colourName = (c: string) => t(c[0].toUpperCase() + c.slice(1));
 export const groupName = (word: string) => groupWords[word] ?? word;
 
 /** Folders from the top down, each with its full path. */
@@ -54,7 +58,7 @@ export function crumbs(path: string): { name: string; path: string }[] {
   const share = path.startsWith("\\\\");
   const parts = path.split("\\").filter(Boolean);
   const top = share ? `\\\\${parts.slice(0, 2).join("\\")}` : `${parts[0]}\\`;
-  const out = [{ name: isFar(path) ? parts[1] : share ? top : parts[0], path: top }];
+  const out = [{ name: top === BIN ? t("Recycle Bin") : isFar(path) ? parts[1] : share ? top : parts[0], path: top }];
   for (const name of parts.slice(share ? 2 : 1)) {
     const last = out[out.length - 1].path;
     out.push({ name, path: last.endsWith("\\") ? last + name : `${last}\\${name}` });
@@ -80,7 +84,7 @@ export function parent(path: string): string {
 
 export function title(path: string): string {
   const search = parseSearch(path);
-  if (search?.text.startsWith("tag:")) return `${search.text[4].toUpperCase()}${search.text.slice(5)} tag`;
-  return search ? `Search: ${search.text}` : path ? crumbs(path).at(-1)!.name : "Home";
+  if (search?.text.startsWith("tag:")) return t("{0} tag", colourName(search.text.slice(4)));
+  return search ? t("Search: {0}", search.text) : path ? crumbs(path).at(-1)!.name : t("Home");
 }
 export const join = (dir: string, name: string) => (dir.endsWith("\\") ? dir + name : `${dir}\\${name}`);

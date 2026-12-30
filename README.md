@@ -30,6 +30,7 @@ Rules that keep it fast and safe:
 - Disk work never runs on the window's thread.
 
 - Folder rules never replace a file or delete one for good, wait until a file has stopped changing, and leave alone what the user puts back.
+- Texts are written in English in the code and looked up in `ui/src/languages`; `node tests/languages.mjs` finds what a language lacks. Searches such as "pdfs this month" are understood in English only.
 - Undo works from Windows' own report of what happened. It never overwrites and never deletes for good.
 - Smart search and file history are off until the user turns them on. What they store stays in `%LOCALAPPDATA%\com.vynk.files\library`.
 - An archive is changed by making a new one beside it and reading that through; the old one goes to the Recycle Bin.
@@ -43,7 +44,7 @@ To try things without touching your own files, set `VYNK_HOME` to a folder that 
 ## What it does
 
 Tabs, two panes, previews (Space), picture view, undo (Ctrl+Z), redo (Ctrl+Y), instant search in names on the whole PC, renaming many items at once, colour tags, comparing two folders, a details panel, tabs that come back and can be pinned, pasting copied text or pictures as files, search in the text and
-meaning of documents, photos and scans, searches like "pdfs from last month", smart folders, previous versions, recent files in the search box, favourites, zip, 7z, rar and tar files that open like folders (with passwords) and, except for rar, can be changed, disc images as drives, SFTP and FTP servers, Google Drive, OneDrive and Dropbox accounts, phones on a cable, tabs that move into windows of their own, making zip, 7z and tar files, the Recycle Bin (restore, empty), groups by name, date, type and size, a view in columns, dropping files on the sidebar and on tabs, folder rules that sort files, keyboard shortcuts that can be changed, sending files to other PCs on the same network, converting pictures, sound and films, OneDrive, Dropbox and other cloud folders in the sidebar, opening folders instead of File Explorer (once installed),
+meaning of documents, photos and scans, searches like "pdfs from last month", smart folders, previous versions, recent files in the search box, favourites, zip, 7z, rar and tar files that open like folders (with passwords) and, except for rar, can be changed, disc images as drives, SFTP and FTP servers, Google Drive, OneDrive and Dropbox accounts, phones on a cable, tabs that move into windows of their own, making zip, 7z and tar files, the Recycle Bin (restore, empty), groups by name, date, type and size, a view in columns, dropping files on the sidebar and on tabs, folder rules that sort files, keyboard shortcuts that can be changed, sending files to other PCs on the same network, eleven languages, converting pictures, sound and films, OneDrive, Dropbox and other cloud folders in the sidebar, opening folders instead of File Explorer (once installed),
 what takes up disk space (by folder, by file type and as a map), duplicate files, a black and orange look with animated headings (light too).
 The headings use the Outfit font (SIL Open Font License 1.1).
 

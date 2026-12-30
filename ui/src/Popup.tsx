@@ -1,3 +1,5 @@
+import { t } from "./i18n";
+import { colourName } from "./format";
 import { useLayoutEffect, useRef } from "react";
 
 /** Label, key, action. `null` is a line. */
@@ -44,8 +46,8 @@ export default function Popup({ at, list, close, dots }: { at: { x: number; y: n
           <>
             <hr />
             <div className="dots">
-              {colours.map((c) => <button key={c} role="menuitem" className={`dot t-${c}`} aria-label={`Tag ${c}`} title={`Tag ${c}`} onClick={() => (close(), dots(c))} />)}
-              <button role="menuitem" className="dot" aria-label="Remove the tag" title="Remove the tag" onClick={() => (close(), dots(null))}>×</button>
+              {colours.map((c) => <button key={c} role="menuitem" className={`dot t-${c}`} aria-label={t("Tag: {0}", colourName(c))} title={t("Tag: {0}", colourName(c))} onClick={() => (close(), dots(c))} />)}
+              <button role="menuitem" className="dot" aria-label={t("Remove the tag")} title={t("Remove the tag")} onClick={() => (close(), dots(null))}>×</button>
             </div>
           </>
         )}

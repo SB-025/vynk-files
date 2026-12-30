@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
@@ -14,8 +15,8 @@ export const dragging = { from: null as number | null };
 
 /** Says what a file operation did, and offers to undo it where that helps. `#` in `what` stands for the items. */
 export function report(say: Say, r: Outcome, what?: string) {
-  if (r.kept) return say("Copied. The originals are still where they were.", r.undoable > 0);
-  if (r.lost) say(`${items(r.lost)} can't be undone: replaced a file, joined a folder or deleted for good.`);
+  if (r.kept) return say(t("Copied. The originals are still where they were."), r.undoable > 0);
+  if (r.lost) say(t("{0} can't be undone: replaced a file, joined a folder or deleted for good.", items(r.lost)));
   else if (what && r.undoable) say(what.replace("#", items(r.undoable)), true);
 }
 

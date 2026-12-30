@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, fileUrl, type Row } from "./api";
@@ -26,12 +27,12 @@ export function Thumb({ tab, row, px, plain }: { tab: number; row: Row; px: numb
 export default function Preview({ tab, row, close, open }: { tab: number; row: Row; close: () => void; open: () => void }) {
   return (
     <div className="veil peek" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="sheet" role="dialog" aria-label={`Preview of ${row.name}`}>
+      <div className="sheet" role="dialog" aria-label={t("Preview of {0}", row.name)}>
         <header>
           <b>{row.name}</b>
-          <span>{[row.dir ? "Folder" : size(row.size), when(row.modified)].filter(Boolean).join(", ")}</span>
-          <button className="plain" onClick={open}>Open</button>
-          <button className="icon" aria-label="Close preview" title="Close (Space)" onClick={close}><X size={17} /></button>
+          <span>{[row.dir ? t("Folder") : size(row.size), when(row.modified)].filter(Boolean).join(", ")}</span>
+          <button className="plain" onClick={open}>{t("Open")}</button>
+          <button className="icon" aria-label={t("Close preview")} title={t("Close (Space)")} onClick={close}><X size={17} /></button>
         </header>
         <Content key={`${row.id}/${row.modified}`} tab={tab} row={row} />
       </div>
@@ -59,7 +60,7 @@ function Content({ tab, row }: { tab: number; row: Row }) {
     if (kind === "audio") return <div className="stage"><audio src={url} controls autoPlay onError={fail} /></div>;
     if (kind === "pdf") return <iframe src={url} title={row.name} />;
     if (kind === "text" && text === undefined) return <div className="stage" />;
-    if (kind === "text" && text) return <pre tabIndex={0}>{text.text || "This file is empty."}{text.more && "\n\n… Only the beginning is shown."}</pre>;
+    if (kind === "text" && text) return <pre tabIndex={0}>{text.text || t("This file is empty.")}{text.more && t("\n\n… Only the beginning is shown.")}</pre>;
   }
   return <Picture tab={tab} row={row} />;
 }
@@ -71,7 +72,7 @@ function Picture({ tab, row }: { tab: number; row: Row }) {
   return (
     <div className="stage">
       {none ? <FileIcon name={row.name} dir={row.dir} size={96} /> : <img src={fileUrl(kind, tab, row, kind === "thumb" ? 1024 : 128)} alt="" onError={() => (kind === "icon" ? setNone(true) : setKind("icon"))} />}
-      {kind === "icon" && !row.dir && <p>There's no preview for this kind of file.</p>}
+      {kind === "icon" && !row.dir && <p>{t("There's no preview for this kind of file.")}</p>}
     </div>
   );
 }

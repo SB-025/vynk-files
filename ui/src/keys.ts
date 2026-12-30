@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 /** The keyboard shortcuts: what there is, which keys it has at first, and which the user chose. */
 const commands = {
   newTab: ["New tab", "Ctrl+T"],
@@ -37,7 +38,7 @@ const commands = {
 
 export type Command = keyof typeof commands;
 export const all = Object.keys(commands) as Command[];
-export const nameOf = (c: Command) => commands[c][0];
+export const nameOf = (c: Command) => t(commands[c][0]);
 
 type Chosen = Partial<Record<Command, string[]>>;
 const read = (): Chosen => {
@@ -83,9 +84,9 @@ export function commandOf(e: KeyboardEvent): Command | null {
 /** Why these keys can't be a shortcut. */
 export function unfit(keys: string): string | null {
   const last = keys.split("+").at(-1) || "+";
-  if (/^(Shift\+)?(Up|Down|Left|Right|Home|End|PageUp|PageDown|Tab|Escape)$/.test(keys)) return "These keys move around in the list.";
-  if (!/^(Ctrl|Alt)\+/.test(keys) && last.length === 1) return "Letters alone find a file by its name. Add Ctrl or Alt.";
-  if (keys === "Alt+F4") return "Alt+F4 closes the window.";
+  if (/^(Shift\+)?(Up|Down|Left|Right|Home|End|PageUp|PageDown|Tab|Escape)$/.test(keys)) return t("These keys move around in the list.");
+  if (!/^(Ctrl|Alt)\+/.test(keys) && last.length === 1) return t("Letters alone find a file by its name. Add Ctrl or Alt.");
+  if (keys === "Alt+F4") return t("Alt+F4 closes the window.");
   return null;
 }
 

@@ -1,3 +1,4 @@
+import { t, told } from "./i18n";
 import { useState } from "react";
 import { Heading } from "./Letters";
 
@@ -11,27 +12,25 @@ export default function Password({ name, tries, done }: { name: string; tries: (
       <form
         className="dialog"
         role="dialog"
-        aria-label="Password"
+        aria-label={t("Password")}
         onKeyDown={(e) => e.key === "Escape" && done(false)}
         onSubmit={(e) => {
           e.preventDefault();
           setBusy(true);
           setNote("");
-          tries(word).then((right) => (right ? done(true) : setNote("That isn’t the right password.")), (why) => setNote(String(why))).finally(() => setBusy(false));
+          tries(word).then((right) => (right ? done(true) : setNote(t("That isn’t the right password."))), (why) => setNote(told(why))).finally(() => setBusy(false));
         }}
       >
-        <Heading text="This archive has a password" />
+        <Heading text={t("This archive has a password")} />
         <div className="fields">
-          <label>
-            Password for {name}
-            <input type="password" autoFocus autoComplete="off" value={word} onChange={(e) => setWord(e.target.value)} />
+          <label>{t("Password for {0}", name)}<input type="password" autoFocus autoComplete="off" value={word} onChange={(e) => setWord(e.target.value)} />
           </label>
         </div>
-        <p>VynK Files forgets it when you close the app.</p>
+        <p>{t("VynK Files forgets it when you close the app.")}</p>
         <div className="end">
           {note && <span className="bad" role="alert">{note}</span>}
-          <button type="button" className="plain" onClick={() => done(false)}>Cancel</button>
-          <button className="go" disabled={!word || busy}>Open</button>
+          <button type="button" className="plain" onClick={() => done(false)}>{t("Cancel")}</button>
+          <button className="go" disabled={!word || busy}>{t("Open")}</button>
         </div>
       </form>
     </div>

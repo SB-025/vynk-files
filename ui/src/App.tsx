@@ -1,3 +1,4 @@
+import { t, tn, told } from "./i18n";
 import { ArrowDownWideNarrow, ChartPie, CirclePlus, Copy, Folder, Home as HomeIcon, Pin, MonitorSmartphone, Plus, Settings as Cog, Sparkles, Trash2, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -5,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type HomeInfo, type Place, type Question } from "./api";
 import Browser from "./Browser";
 import Connect from "./Connect";
-import { BIN, count, isPlace, items, size, parseSearch, searchPath, title } from "./format";
+import { BIN, isPlace, items, size, parseSearch, searchPath, title } from "./format";
 import { PlaceIcon } from "./icons";
 import { commandOf, keyOf, withKey } from "./keys";
 import Shortcuts from "./Shortcuts";
@@ -35,7 +36,7 @@ const savedSmart = (): Smart[] => {
   } catch {
     // the first start
   }
-  return ["PDFs this month", "Photos this month", "Files over 500 MB"].map((name) => ({ name, path: searchPath("", name.toLowerCase()) }));
+  return [["pdfs this month", t("PDFs this month")], ["photos this month", t("Photos this month")], ["files over 500 mb", t("Files over 500 MB")]].map(([text, name]) => ({ name, path: searchPath("", text) }));
 };
 
 /** Folders the user wants at hand. */
@@ -63,7 +64,18 @@ const keep = (t: Tab): Kept => ({ paths: t.panes.map((p) => parseSearch(pathOf(p
 const back = (k: Kept): Tab => ({ ...newTab(), panes: k.paths.slice(0, 2).map((p) => newPane(p)), pinned: k.pinned });
 export const keepsTabs = () => localStorage.getItem("keep-tabs") !== "no";
 export const setKeepsTabs = (on: boolean) => localStorage.setItem("keep-tabs", on ? "yes" : "no");
+/** For the next start, and for this window when it only loads again. */
+const keepTabs = (list: string) => {
+  sessionStorage.setItem("tabs", list);
+  if (base === 0) localStorage.setItem("tabs", list);
+};
 const firstTabs = (given: string | null): State => {
+  const here = sessionStorage.getItem("tabs");
+  if (here) {
+    const { tabs, active } = JSON.parse(here) as { tabs: Kept[]; active: number };
+    const list = tabs.map(back);
+    return { tabs: list, active: (list[active] ?? list[0]).id };
+  }
   if (given) {
     const list = (JSON.parse(given) as Kept[]).map(back);
     return { tabs: list, active: list[0].id };
@@ -83,7 +95,7 @@ const firstTabs = (given: string | null): State => {
 export default function App({ given }: { given: string | null }) {
   const [{ tabs, active }, setState] = useState<State>(() => firstTabs(given));
   // only the first window is there again at the next start
-  useEffect(() => void (base === 0 && localStorage.setItem("tabs", JSON.stringify({ tabs: tabs.map(keep), active: tabs.findIndex((t) => t.id === active) }))), [tabs, active]);
+  useEffect(() => void (keepTabs(JSON.stringify({ tabs: tabs.map(keep), active: tabs.findIndex((t) => t.id === active) }))), [tabs, active]);
   const closed = useRef<Kept[]>([]);
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tab: Tab } | null>(null);
   const dragged = useRef<number | null>(null);
@@ -126,14 +138,14 @@ export default function App({ given }: { given: string | null }) {
     const mine = <T,>(event: string, f: (what: T) => void) => listen<{ window: string; what: T }>(event, ({ payload: p }) => p.window === label && f(p.what));
     const all = [
       mine<{ id: number; question: Question }>("nearby-asks", (q) => setAsked((l) => [...l, q])),
-      mine<[number, string]>("nearby-arriving", ([job, from]) => setWork((w) => [...w, { job, label: `Receiving from ${from}` }])),
-      mine<{ from: string; items: number; folder: string | null; problem: string | null }>("nearby-arrived", (a) => say(a.problem ?? `${items(a.items)} from ${a.from} arrived in ${title(a.folder ?? "")}.`, !a.problem)),
+      mine<[number, string]>("nearby-arriving", ([job, from]) => setWork((w) => [...w, { job, label: t("Receiving from {0}", from) }])),
+      mine<{ from: string; items: number; folder: string | null; problem: string | null }>("nearby-arrived", (a) => say(a.problem ?? t("{0} from {1} arrived in {2}.", items(a.items), a.from, title(a.folder ?? "")), !a.problem)),
       listen<number>("nearby-over", ({ payload: id }) => (setAsked((l) => l.filter((q) => q.id !== id)), setWork((w) => w.filter((x) => x.job !== id)))),
     ];
     return () => all.forEach((off) => void off.then((f) => f()));
   }, []);
   useEffect(() => {
-    const off = listen<{ window: string; what: number }>("rules-ran", ({ payload: p }) => p.window === label && say(`Your folder rules sorted ${items(p.what)}.`, true));
+    const off = listen<{ window: string; what: number }>("rules-ran", ({ payload: p }) => p.window === label && say(t("Your folder rules sorted {0}.", items(p.what)), true));
     return () => void off.then((f) => f());
   }, []);
   const [favourites, setFavourites] = useState(savedFavourites);
@@ -160,7 +172,7 @@ export default function App({ given }: { given: string | null }) {
   }, []);
 
   const say = useCallback<Say>((what, undo) => {
-    setToast({ text: String(what), undo });
+    setToast({ text: told(what), undo });
     clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 7000);
   }, []);
@@ -250,8 +262,8 @@ export default function App({ given }: { given: string | null }) {
   const saveBack = async ([copy, name, place]: [number, string, string]) => {
     setCopies((c) => c.filter((x) => x[0] !== copy));
     try {
-      const r = await runWork(`Saving ${name}`, (job) => api.saveBack(copy, job));
-      if (r.done) say(place === "archive" ? `"${name}" is saved in the archive.` : `"${name}" is saved.`, r.undoable > 0);
+      const r = await runWork(t("Saving {0}", name), (job) => api.saveBack(copy, job));
+      if (r.done) say(place === "archive" ? t("\"{0}\" is saved in the archive.", name) : t("\"{0}\" is saved.", name), r.undoable > 0);
     } catch (e) {
       say(e);
       setCopies((c) => [...c, [copy, name, place]]);
@@ -261,7 +273,7 @@ export default function App({ given }: { given: string | null }) {
   const leave = (top: string) => tabs.forEach((t) => t.panes.forEach((p) => `${pathOf(p)}\\`.startsWith(top.endsWith("\\") ? top : `${top}\\`) && go(p.id, "")));
   const eject = (drive: string) => (leave(drive), void api.eject(drive).then(loadHome, say));
   const disconnect = async (c: Place) => {
-    if (!(await ask(`Remove ${c.name}?`, "VynK Files forgets this connection and its password. Nothing on the server or in the account is deleted.", "Remove"))) return;
+    if (!(await ask(t("Remove {0}?", c.name), t("VynK Files forgets this connection and its password. Nothing on the server or in the account is deleted."), t("Remove")))) return;
     leave(c.path);
     void api.disconnect(c.name).then(loadHome, say);
   };
@@ -331,8 +343,8 @@ export default function App({ given }: { given: string | null }) {
   const [hint, setHint] = useState("");
   const dropped = useRef((_files: string[], _to: string) => {});
   dropped.current = (files, to) => {
-    const what = to === BIN ? "Moved # to the Recycle Bin." : `${dragging.from === null ? "Copied" : "Put"} # into ${title(to)}.`;
-    void runWork(to === BIN ? "Deleting" : `Copying to ${title(to)}`, (job) => api.dropFiles(pane.id, files, null, dragging.from !== null, job, to)).then((r) => report(say, r, what), say);
+    const what = to === BIN ? t("Moved # to the Recycle Bin.") : dragging.from === null ? t("Copied # into {0}.", title(to)) : t("Put # into {0}.", title(to));
+    void runWork(to === BIN ? t("Deleting") : t("Copying to {0}", title(to)), (job) => api.dropFiles(pane.id, files, null, dragging.from !== null, job, to)).then((r) => report(say, r, what), say);
   };
   useEffect(() => {
     let [lit, timer]: [Element | null, number] = [null, 0];
@@ -343,7 +355,7 @@ export default function App({ given }: { given: string | null }) {
       lit = el;
       el?.classList.add("target");
       const to = (el as HTMLElement | null)?.dataset.drop;
-      setHint(!to ? "" : to === BIN ? "Move to the Recycle Bin" : dragging.from !== null ? `Move to ${title(to)} (hold Ctrl to copy)` : `Copy to ${title(to)} (hold Shift to move)`);
+      setHint(!to ? "" : to === BIN ? t("Move to the Recycle Bin") : dragging.from !== null ? t("Move to {0} (hold Ctrl to copy)", title(to)) : t("Copy to {0} (hold Shift to move)", title(to)));
       // staying on a tab brings it to the front
       const tab = Number((el as HTMLElement | null)?.dataset.tab ?? 0);
       if (tab) timer = window.setTimeout(() => setState((s) => ({ ...s, active: tab })), 700);
@@ -373,65 +385,65 @@ export default function App({ given }: { given: string | null }) {
     </button>
   );
   const tabTitle = (t: Tab) => t.panes.map((p) => title(pathOf(p))).join(" | ");
-  const tabHint = (t: Tab) => t.panes.map((p) => (parseSearch(pathOf(p)) ? title(pathOf(p)) : pathOf(p) || "Home")).join("\n");
+  const tabHint = (tab: Tab) => tab.panes.map((p) => (parseSearch(pathOf(p)) ? title(pathOf(p)) : pathOf(p) || t("Home"))).join("\n");
 
   return (
     <div className="app">
       <div className="tabs" role="tablist">
-        {tabs.map((t) => (
+        {tabs.map((one) => (
           <div
-            key={t.id}
+            key={one.id}
             role="tab"
-            aria-selected={t.id === active}
-            className={`tab${t.id === active ? " on" : ""}${t.pinned ? " pinned" : ""}`}
-            title={tabHint(t)}
-            data-tab={t.id}
-            data-drop={takes(pathOf(t.panes[t.focus]))}
+            aria-selected={one.id === active}
+            className={`tab${one.id === active ? " on" : ""}${one.pinned ? " pinned" : ""}`}
+            title={tabHint(one)}
+            data-tab={one.id}
+            data-drop={takes(pathOf(one.panes[one.focus]))}
             onMouseDown={(e) => {
               if (e.button !== 0) return;
-              dragged.current = t.id;
-              setState((s) => ({ ...s, active: t.id }));
+              dragged.current = one.id;
+              setState((s) => ({ ...s, active: one.id }));
             }}
-            onMouseEnter={(e) => (e.buttons === 1 ? passes(t) : (dragged.current = null))}
-            onContextMenu={(e) => setTabMenu({ x: e.clientX, y: e.clientY, tab: t })}
-            onAuxClick={(e) => e.button === 1 && !t.pinned && closeTab(t)}
+            onMouseEnter={(e) => (e.buttons === 1 ? passes(one) : (dragged.current = null))}
+            onContextMenu={(e) => setTabMenu({ x: e.clientX, y: e.clientY, tab: one })}
+            onAuxClick={(e) => e.button === 1 && !one.pinned && closeTab(one)}
           >
-            <span>{tabTitle(t)}</span>
-            {t.pinned ? (
-              <button aria-label="Unpin tab" title="Unpin" onMouseDown={(e) => e.stopPropagation()} onClick={() => pin(t)}>
+            <span>{tabTitle(one)}</span>
+            {one.pinned ? (
+              <button aria-label={t("Unpin tab")} title={t("Unpin")} onMouseDown={(e) => e.stopPropagation()} onClick={() => pin(one)}>
                 <Pin size={13} />
               </button>
             ) : (
-              <button aria-label="Close tab" onMouseDown={(e) => e.stopPropagation()} onClick={() => closeTab(t)}>
+              <button aria-label={t("Close tab")} onMouseDown={(e) => e.stopPropagation()} onClick={() => closeTab(one)}>
                 <X size={14} />
               </button>
             )}
           </div>
         ))}
-        <button className="icon" aria-label="New tab" title={withKey("New tab", "newTab")} onClick={() => openTab()}>
+        <button className="icon" aria-label={t("New tab")} title={withKey(t("New tab"), "newTab")} onClick={() => openTab()}>
           <Plus size={16} />
         </button>
       </div>
-      <nav className="sidebar" aria-label="Places">
-        {side("", "Home", <HomeIcon size={17} />)}
-        {favourites.length > 0 && <h2>Favourites</h2>}
+      <nav className="sidebar" aria-label={t("Places")}>
+        {side("", t("Home"), <HomeIcon size={17} />)}
+        {favourites.length > 0 && <h2>{t("Favourites")}</h2>}
         {favourites.map((p) => (
           <div key={p} className="smart">
             {side(p, title(p), <Folder size={17} />)}
-            <button aria-label={`Remove ${title(p)} from favourites`} title="Remove from favourites. The folder isn't deleted." onClick={() => toggleFavourite(p)}>
+            <button aria-label={t("Remove {0} from favourites", title(p))} title={t("Remove from favourites. The folder isn't deleted.")} onClick={() => toggleFavourite(p)}>
               <X size={14} />
             </button>
           </div>
         ))}
-        <h2>Folders</h2>
-        {home.places.map((p) => side(p.path, p.name, <PlaceIcon kind={p.kind} />))}
-        {side(BIN, "Recycle Bin", <Trash2 size={17} />)}
-        <h2>Drives</h2>
+        <h2>{t("Folders")}</h2>
+        {home.places.map((p) => side(p.path, t(p.name), <PlaceIcon kind={p.kind} />))}
+        {side(BIN, t("Recycle Bin"), <Trash2 size={17} />)}
+        <h2>{t("Drives")}</h2>
         {home.drives.map((d) =>
           home.discs.includes(d.path) ? (
             <div key={d.path} className="smart">
               {side(d.path, d.name, <PlaceIcon kind={d.kind} />)}
-              <button aria-label={`Eject ${d.name}`} title="Eject. The disc image file stays." onClick={() => eject(d.path)}>
+              <button aria-label={t("Eject {0}", d.name)} title={t("Eject. The disc image file stays.")} onClick={() => eject(d.path)}>
                 <X size={14} />
               </button>
             </div>
@@ -439,57 +451,57 @@ export default function App({ given }: { given: string | null }) {
             side(d.path, d.name, <PlaceIcon kind={d.kind} />)
           ),
         )}
-        {phones.length > 0 && <h2>Phones</h2>}
+        {phones.length > 0 && <h2>{t("Phones")}</h2>}
         {phones.map((p) => side(p.path, p.name, <PlaceIcon kind={p.kind} />))}
-        <h2>Cloud and servers</h2>
+        <h2>{t("Cloud and servers")}</h2>
         {home.clouds.map((c) => side(c.path, c.name, <PlaceIcon kind={c.kind} />))}
         {home.remotes.map((c) => (
           <div key={c.path} className="smart">
             {side(c.path, c.name, <PlaceIcon kind={c.kind} />)}
-            <button aria-label={`Remove the connection ${c.name}`} title="Remove this connection. Nothing there is deleted." onClick={() => void disconnect(c)}>
+            <button aria-label={t("Remove the connection {0}", c.name)} title={t("Remove this connection. Nothing there is deleted.")} onClick={() => void disconnect(c)}>
               <X size={14} />
             </button>
           </div>
         ))}
         <button className="side" onClick={() => setConnecting(true)}>
           <CirclePlus size={17} />
-          <span>Add…</span>
+          <span>{t("Add…")}</span>
         </button>
-        {smart.length > 0 && <h2>Smart folders</h2>}
+        {smart.length > 0 && <h2>{t("Smart folders")}</h2>}
         {smart.map((f) => (
           <div key={f.path} className="smart">
             {side(f.path, f.name, <Sparkles size={17} />)}
-            <button aria-label={`Remove ${f.name}`} title="Remove from this list. No files are deleted." onClick={() => keepSmart(smart.filter((x) => x !== f))}>
+            <button aria-label={t("Remove {0}", f.name)} title={t("Remove from this list. No files are deleted.")} onClick={() => keepSmart(smart.filter((x) => x !== f))}>
               <X size={14} />
             </button>
           </div>
         ))}
-        <h2>Tags</h2>
+        <h2>{t("Tags")}</h2>
         <div className="dots">
           {colours.map((c) => (
-            <button key={c} className={`dot t-${c}${herePath === searchPath("", `tag:${c}`) ? " on" : ""}`} aria-label={`Everything tagged ${c}`} title={`Everything tagged ${c}`} onClick={() => go(pane.id, searchPath("", `tag:${c}`))} />
+            <button key={c} className={`dot t-${c}${herePath === searchPath("", `tag:${c}`) ? " on" : ""}`} aria-label={t("Everything tagged {0}", c)} title={t("Everything tagged {0}", c)} onClick={() => go(pane.id, searchPath("", `tag:${c}`))} />
           ))}
         </div>
-        <h2>Tools</h2>
+        <h2>{t("Tools")}</h2>
         <button className="side" onClick={() => setTool({ kind: "space", path: home.drives[0]?.path ?? "" })}>
           <ChartPie size={17} />
-          <span>Disk space</span>
+          <span>{t("Disk space")}</span>
         </button>
         <button className="side" onClick={() => setTool({ kind: "duplicates", path: "" })}>
           <Copy size={17} />
-          <span>Duplicate files</span>
+          <span>{t("Duplicate files")}</span>
         </button>
         <button className="side" onClick={() => setTool({ kind: "rules", path: herePath && !parseSearch(herePath) && !isPlace(herePath) ? herePath : (home.places.find((p) => p.kind === "downloads")?.path ?? "") })}>
           <ArrowDownWideNarrow size={17} />
-          <span>Folder rules</span>
+          <span>{t("Folder rules")}</span>
         </button>
         <button className="side" onClick={() => setTool({ kind: "send", path: "" })}>
           <MonitorSmartphone size={17} />
-          <span>Other PCs</span>
+          <span>{t("Other PCs")}</span>
         </button>
         <button className="side foot" onClick={() => setSettings(true)}>
           <Cog size={17} />
-          <span>Settings</span>
+          <span>{t("Settings")}</span>
         </button>
       </nav>
       <main>
@@ -531,13 +543,13 @@ export default function App({ given }: { given: string | null }) {
           at={tabMenu}
           close={() => setTabMenu(null)}
           list={[
-            [tabMenu.tab.pinned ? "Unpin" : "Pin", "", () => pin(tabMenu.tab)],
-            ["Open another like this", "", () => add({ ...back(keep(tabMenu.tab)), pinned: false })],
-            ...(tabs.length > 1 ? [["Move to a new window", "", () => pullOut(tabMenu.tab, null)] as [string, string, () => unknown]] : []),
-            ["Reopen closed tab", keyOf("reopenTab"), reopen],
+            [tabMenu.tab.pinned ? t("Unpin") : t("Pin"), "", () => pin(tabMenu.tab)],
+            [t("Open another like this"), "", () => add({ ...back(keep(tabMenu.tab)), pinned: false })],
+            ...(tabs.length > 1 ? [[t("Move to a new window"), "", () => pullOut(tabMenu.tab, null)] as [string, string, () => unknown]] : []),
+            [t("Reopen closed tab"), keyOf("reopenTab"), reopen],
             null,
-            ["Close", keyOf("closeTab"), () => closeTab(tabMenu.tab)],
-            ["Close the others", "", () => tabs.filter((t) => t.id !== tabMenu.tab.id && !t.pinned).forEach(closeTab)],
+            [t("Close"), keyOf("closeTab"), () => closeTab(tabMenu.tab)],
+            [t("Close the others"), "", () => tabs.filter((t) => t.id !== tabMenu.tab.id && !t.pinned).forEach(closeTab)],
           ]}
         />
       )}
@@ -550,22 +562,22 @@ export default function App({ given }: { given: string | null }) {
       {tool?.kind === "send" && <Nearby parcel={tool.parcel} close={() => setTool(null)} say={say} work={runWork} />}
       {asked.slice(0, 1).map(({ id, question: q }) => (
         <div key={id} className="veil peek" onKeyDown={(e) => e.key === "Escape" && answer(id, false)}>
-          <div className="dialog" role="alertdialog" aria-label={q.kind === "pair" ? "Pair" : "Take files"}>
+          <div className="dialog" role="alertdialog" aria-label={q.kind === "pair" ? t("Pair") : t("Take files")}>
             {q.kind === "pair" ? (
               <>
-                <Heading text={`Pair with ${q.name}?`} />
-                <p>Both PCs must show this code. Say yes only if they are the same.</p>
+                <Heading text={t("Pair with {0}?", q.name)} />
+                <p>{t("Both PCs must show this code. Say yes only if they are the same.")}</p>
                 <p className="code">{q.code}</p>
               </>
             ) : (
               <>
-                <Heading text={`${q.name} is sending you something`} />
-                <p>{count(q.files)} {q.files === 1 ? "file" : "files"}, {size(q.bytes)}: {q.first.join(", ")}</p>
+                <Heading text={t("{0} is sending you something", q.name)} />
+                <p>{tn(q.files, "{0} file", "{0} files")}, {size(q.bytes)}: {q.first.join(", ")}</p>
               </>
             )}
             <div className="end">
-              <button className="plain" autoFocus onClick={() => answer(id, false)}>No</button>
-              <button className="go" onClick={() => answer(id, true)}>{q.kind === "pair" ? "The codes are the same" : "Take it"}</button>
+              <button className="plain" autoFocus onClick={() => answer(id, false)}>{t("No")}</button>
+              <button className="go" onClick={() => answer(id, true)}>{q.kind === "pair" ? t("The codes are the same") : t("Take it")}</button>
             </div>
           </div>
         </div>
@@ -576,7 +588,7 @@ export default function App({ given }: { given: string | null }) {
             <Heading text={question.title} />
             <p>{question.text}</p>
             <div className="end">
-              <button className="plain" autoFocus onClick={() => question.answer(false)}>Cancel</button>
+              <button className="plain" autoFocus onClick={() => question.answer(false)}>{t("Cancel")}</button>
               <button className="plain bad" onClick={() => question.answer(true)}>{question.yes}</button>
             </div>
           </div>
@@ -586,21 +598,21 @@ export default function App({ given }: { given: string | null }) {
         <div className="copies" role="status">
           {copies.map((c) => (
             <div key={c[0]}>
-              <span>You changed “{c[1]}”.</span>
-              <button className="go" onClick={() => void saveBack(c)}>{c[2] === "archive" ? "Save it in the archive" : "Save it back"}</button>
-              <button className="plain" onClick={() => setCopies((l) => l.filter((x) => x !== c))}>Not now</button>
+              <span>{t("You changed “{0}”.", c[1])}</span>
+              <button className="go" onClick={() => void saveBack(c)}>{c[2] === "archive" ? t("Save it in the archive") : t("Save it back")}</button>
+              <button className="plain" onClick={() => setCopies((l) => l.filter((x) => x !== c))}>{t("Not now")}</button>
             </div>
           ))}
         </div>
       )}
       {closing && (
         <div className="veil peek">
-          <div className="dialog" role="alertdialog" aria-label="Still working">
-            <Heading text="Still working on your files" />
-            <p>If VynK Files closes now, a copy or move stops halfway and files may be incomplete.</p>
+          <div className="dialog" role="alertdialog" aria-label={t("Still working")}>
+            <Heading text={t("Still working on your files")} />
+            <p>{t("If VynK Files closes now, a copy or move stops halfway and files may be incomplete.")}</p>
             <div className="end">
-              <button className="plain bad" onClick={() => void api.quit()}>Close anyway</button>
-              <button className="plain" autoFocus onClick={() => setClosing(false)}>Keep working</button>
+              <button className="plain bad" onClick={() => void api.quit()}>{t("Close anyway")}</button>
+              <button className="plain" autoFocus onClick={() => setClosing(false)}>{t("Keep working")}</button>
             </div>
           </div>
         </div>
@@ -614,8 +626,8 @@ export default function App({ given }: { given: string | null }) {
       {toast && (
         <div className="toast" role="alert">
           {toast.text}
-          {toast.undo && <button className="undo" onClick={undo}>Undo</button>}
-          <button aria-label="Dismiss" onClick={() => setToast(null)}>
+          {toast.undo && <button className="undo" onClick={undo}>{t("Undo")}</button>}
+          <button aria-label={t("Dismiss")} onClick={() => setToast(null)}>
             <X size={15} />
           </button>
         </div>
@@ -631,9 +643,9 @@ function Progress({ job, label }: { job: number; label: string }) {
   if (step && step.done > 1e19) return null;
   return (
     <div className="work" role="status">
-      <span>{stopping ? "Stopping…" : label}</span>
+      <span>{stopping ? t("Stopping…") : label}</span>
       <progress max={step?.total || undefined} value={step?.total ? step.done : undefined} />
-      <button className="link" disabled={stopping} onClick={() => (setStopping(true), void api.cancel(job))}>Cancel</button>
+      <button className="link" disabled={stopping} onClick={() => (setStopping(true), void api.cancel(job))}>{t("Cancel")}</button>
     </div>
   );
 }

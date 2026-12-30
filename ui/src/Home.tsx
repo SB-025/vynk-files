@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { Folder, FolderOpen } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Say } from "./App";
@@ -48,31 +49,31 @@ function Finder({ search, text, go, say }: { search: React.ReactNode; text: stri
       {search}
       {open && (hits.length > 0 || shown.length > 0) && (
         <div className="recents">
-          {hits.length > 0 && <Heading text="On this PC" />}
+          {hits.length > 0 && <Heading text={t("On this PC")} />}
           {hits.map((f) => (
             <div key={f.id} className="recent hit">
-              <button title={`Open ${f.path}`} onClick={() => (setOpen(false), f.dir || isArchive(f.path) ? go(f.path) : launch(f.id))}>
+              <button title={t("Open {0}", f.path)} onClick={() => (setOpen(false), f.dir || isArchive(f.path) ? go(f.path) : launch(f.id))}>
                 <FileIcon name={title(f.path)} dir={f.dir} size={22} />
                 <span>
                   {title(f.path)}
                   <small>{parent(f.path)}</small>
                 </span>
               </button>
-              <button className="icon" aria-label={`Show ${title(f.path)} in its folder`} title="Show in its folder" onClick={() => go(parent(f.path))}><FolderOpen size={16} /></button>
+              <button className="icon" aria-label={t("Show {0} in its folder", title(f.path))} title={t("Show in its folder")} onClick={() => go(parent(f.path))}><FolderOpen size={16} /></button>
             </div>
           ))}
-          {hits.length > 0 && <p className="tip">Press Enter for everything, also by what is in files.</p>}
-          {shown.length > 0 && <Heading text="Recent files" />}
+          {hits.length > 0 && <p className="tip">{t("Press Enter for everything, also by what is in files.")}</p>}
+          {shown.length > 0 && <Heading text={t("Recent files")} />}
           {shown.map((f) => (
             <div key={f.id} className="recent">
-              <button title={`Open ${f.path}`} onClick={() => (setOpen(false), isArchive(f.path) ? go(f.path) : launch(f.id))}>
+              <button title={t("Open {0}", f.path)} onClick={() => (setOpen(false), isArchive(f.path) ? go(f.path) : launch(f.id))}>
                 <FileIcon name={title(f.path)} dir={false} size={22} />
                 <span>
                   {title(f.path)}
                   <small>{title(parent(f.path))} · {when(f.at)}</small>
                 </span>
               </button>
-              <button className="icon" aria-label={`Show ${title(f.path)} in its folder`} title="Show in its folder" onClick={() => go(parent(f.path))}><FolderOpen size={16} /></button>
+              <button className="icon" aria-label={t("Show {0} in its folder", title(f.path))} title={t("Show in its folder")} onClick={() => go(parent(f.path))}><FolderOpen size={16} /></button>
             </div>
           ))}
         </div>
@@ -88,7 +89,7 @@ export default function Home({ home, text, search, notice, favourites, go, say }
     <div className="home">
       <Finder search={search} text={text} go={go} say={say} />
       {notice}
-      <Heading text="Favourites" />
+      <Heading text={t("Favourites")} />
       {favourites.length ? (
         <div className="cards">
           {favourites.map((p) => (
@@ -99,18 +100,18 @@ export default function Home({ home, text, search, notice, favourites, go, say }
           ))}
         </div>
       ) : (
-        <p className="tip">Right-click a folder you use a lot and choose “Add to favourites”. It will be here and in the sidebar.</p>
+        <p className="tip">{t("Right-click a folder you use a lot and choose “Add to favourites”. It will be here and in the sidebar.")}</p>
       )}
-      <Heading text="Folders" />
+      <Heading text={t("Folders")} />
       <div className="cards">
         {home.places.map((p) => (
           <button key={p.path} onClick={() => go(p.path)}>
             <PlaceIcon kind={p.kind} size={22} />
-            <span>{p.name}</span>
+            <span>{t(p.name)}</span>
           </button>
         ))}
       </div>
-      <Heading text="Drives" />
+      <Heading text={t("Drives")} />
       <div className="cards">
         {home.drives.map((d) => (
           <button key={d.path} onClick={() => go(d.path)}>
@@ -120,7 +121,7 @@ export default function Home({ home, text, search, notice, favourites, go, say }
               {d.total > 0 && (
                 <>
                   <i className="bar"><b style={{ width: `${100 - (d.free / d.total) * 100}%` }} className={d.free / d.total < 0.1 ? "full" : ""} /></i>
-                  <small>{size(d.free)} free of {size(d.total)}</small>
+                  <small>{t("{0} free of {1}", size(d.free), size(d.total))}</small>
                 </>
               )}
             </span>

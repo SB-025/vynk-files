@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { listen } from "@tauri-apps/api/event";
 import { ChevronRight } from "lucide-react";
@@ -53,7 +54,7 @@ export default memo(function Column({ path, spec, child, open }: { path: string;
           );
         })}
       </div>
-      {status && !status.loading && !total && <p>{status.error ? "This folder can’t be read." : "Empty"}</p>}
+      {status && !status.loading && !total && <p>{status.error ? t("This folder can’t be read.") : t("Empty")}</p>}
     </div>
   );
 });

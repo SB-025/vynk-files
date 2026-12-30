@@ -1,3 +1,4 @@
+import { t, tn, told } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import type { Say } from "./App";
 import { api, type Plan, type Rule } from "./api";
@@ -31,44 +32,38 @@ export default function Rename({ tab, ids, close, say, run }: { tab: number; ids
       <form
         className="dialog wide"
         role="dialog"
-        aria-label="Rename items"
+        aria-label={t("Rename items")}
         onKeyDown={(e) => e.key === "Escape" && close()}
         onSubmit={(e) => {
           e.preventDefault();
           if (changed && !bad.length) run(rule);
         }}
       >
-        <Heading text={`Rename ${count(ids.length)} items`} />
+        <Heading text={t("Rename {0} items", count(ids.length))} />
         <div className="tabs2" role="tablist">
-          <button type="button" role="tab" aria-selected={rule.base === null} onClick={() => setRule(none)}>Change part of the names</button>
-          <button type="button" role="tab" aria-selected={rule.base !== null} onClick={() => setRule({ ...none, base: "" })}>One name with numbers</button>
+          <button type="button" role="tab" aria-selected={rule.base === null} onClick={() => setRule(none)}>{t("Change part of the names")}</button>
+          <button type="button" role="tab" aria-selected={rule.base !== null} onClick={() => setRule({ ...none, base: "" })}>{t("One name with numbers")}</button>
         </div>
         <div className="fields">
           {rule.base === null ? (
             <>
-              {text("Find", "find")}
-              {text("Replace with", "replace")}
-              {text("Add in front", "before")}
-              {text("Add at the end", "after")}
+              {text(t("Find"), "find")}
+              {text(t("Replace with"), "replace")}
+              {text(t("Add in front"), "before")}
+              {text(t("Add at the end"), "after")}
             </>
           ) : (
             <>
-              <label>
-                Name
-                <input ref={first} value={rule.base} placeholder="Holiday" spellCheck={false} onChange={(e) => set({ base: e.target.value })} />
+              <label>{t("Name")}<input ref={first} value={rule.base} placeholder={t("Holiday")} spellCheck={false} onChange={(e) => set({ base: e.target.value })} />
               </label>
-              <label>
-                Start at
-                <input type="number" min={0} max={999999} value={rule.start} onChange={(e) => set({ start: Math.min(999999, Math.max(0, Math.floor(Number(e.target.value)))) })} />
+              <label>{t("Start at")}<input type="number" min={0} max={999999} value={rule.start} onChange={(e) => set({ start: Math.min(999999, Math.max(0, Math.floor(Number(e.target.value)))) })} />
               </label>
             </>
           )}
-          <label>
-            Letters
-            <select value={rule.case} onChange={(e) => set({ case: e.target.value as Rule["case"] })}>
-              <option value="">As they are</option>
-              <option value="lower">all small</option>
-              <option value="upper">ALL LARGE</option>
+          <label>{t("Letters")}<select value={rule.case} onChange={(e) => set({ case: e.target.value as Rule["case"] })}>
+              <option value="">{t("As they are")}</option>
+              <option value="lower">{t("all small")}</option>
+              <option value="upper">{t("ALL LARGE")}</option>
             </select>
           </label>
         </div>
@@ -76,15 +71,15 @@ export default function Rename({ tab, ids, close, say, run }: { tab: number; ids
           {plan.slice(0, 200).map((p, i) => (
             <div key={i} className="newname">
               <span title={p.old}>{p.old}</span>
-              <span title={p.problem ?? p.new} className={p.problem ? "bad" : p.new === p.old ? "same" : ""}>{p.problem ?? p.new}</span>
+              <span title={p.problem ? told(p.problem) : p.new} className={p.problem ? "bad" : p.new === p.old ? "same" : ""}>{p.problem ? told(p.problem) : p.new}</span>
             </div>
           ))}
-          {plan.length > 200 && <p>…and {count(plan.length - 200)} more.</p>}
+          {plan.length > 200 && <p>{t("…and {0} more.", count(plan.length - 200))}</p>}
         </div>
         <div className="end">
-          {bad.length > 0 && <span className="bad">{count(bad.length)} {bad.length === 1 ? "name has" : "names have"} a problem.</span>}
-          <button type="button" className="plain" onClick={close}>Cancel</button>
-          <button className="go" disabled={!changed || bad.length > 0}>{changed ? `Rename ${count(changed)}` : "Rename"}</button>
+          {bad.length > 0 && <span className="bad">{tn(bad.length, "{0} name has a problem.", "{0} names have a problem.")}</span>}
+          <button type="button" className="plain" onClick={close}>{t("Cancel")}</button>
+          <button className="go" disabled={!changed || bad.length > 0}>{changed ? t("Rename {0}", count(changed)) : t("Rename")}</button>
         </div>
       </form>
     </div>
