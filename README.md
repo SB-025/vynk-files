@@ -1,0 +1,46 @@
+# VynK Files
+
+A file manager for Windows. The aim: find anything, never lose anything.
+
+## Run it
+
+Needs [Rust](https://rustup.rs), Node.js 22.12 or later, and Visual Studio Build Tools with "Desktop development with C++".
+
+```
+npm install
+npm run dev      # run while developing
+npm run build    # make the installer: target/release/bundle/nsis/
+cargo test -p vynk-core
+```
+
+## How it is built
+
+| Folder | What it does |
+|---|---|
+| `crates/vynk-core` | The engine (Rust): reading folders, sorting, file operations, everything that talks to Windows |
+| `src-tauri` | The desktop app (Tauri 2): connects the engine to the window |
+| `ui` | The interface (React, TypeScript) |
+
+Rules that keep it fast and safe:
+
+- The file list stays in Rust. The interface asks only for the rows on screen.
+- The interface names files by id. An id that is no longer on show is refused, so a filtered-out or replaced file is never acted on.
+- Copy, move, rename and delete go through Windows' own engine, with its conflict questions and Recycle Bin.
+- Disk work never runs on the window's thread.
+
+- Undo works from Windows' own report of what happened. It never overwrites and never deletes for good.
+- Smart search and file history are off until the user turns them on. What they store stays in `%LOCALAPPDATA%\com.vynk.files\library`.
+- Documents are read in a helper process (the same program with `--helper`), so a broken file can't take the app down.
+
+To try things without touching your own files, set `VYNK_HOME` to a folder that holds `Desktop`, `Documents` and so on.
+
+## What it does
+
+Tabs, two panes, previews (Space), picture view, undo (Ctrl+Z), search in names on the whole PC, search in the text and
+meaning of documents, photos and scans, searches like "pdfs from last month", smart folders, previous versions.
+
+## Next
+
+1. Code signing, so Windows doesn't warn about the installer (needs a certificate)
+2. Automatic updates (needs a place to host them)
+3. File history while the app is closed

@@ -1,0 +1,55 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export type SortKey = "name" | "modified" | "type" | "size" | "match";
+export type ViewSpec = { sort: SortKey; desc: boolean; filter: string; showHidden: boolean };
+export type Status = { tab: number; path: string; version: number; count: number; total: number; loading: boolean; error: string | null; limited: boolean };
+export type Row = { id: number; name: string; dir: boolean; size: number; modified: number; hidden: boolean; folder: string | null; note: string | null };
+export type Place = { kind: string; name: string; path: string };
+export type Drive = Place & { free: number; total: number };
+export type HomeInfo = { places: Place[]; drives: Drive[] };
+export type Library = { settings: { smart: boolean; history: boolean }; doing: "" | "looking" | "reading" | "learning"; left: number; files: number; versions: number; stored: number; problem: string | null };
+export type Version = { id: number; name: string; size: number; modified: number; current: boolean };
+/** What a file operation did. `lost` items replaced something or were deleted for good. */
+export type Outcome = { done: boolean; undoable: number; lost: number };
+/** A row's position and id. */
+export type Found = [number, number] | null;
+
+export const api = {
+  open: (tab: number, path: string, spec: ViewSpec) => invoke<Status>("open_folder", { tab, path, spec }),
+  search: (tab: number, label: string, base: string, text: string, spec: ViewSpec) => invoke<Status>("search", { tab, label, base, text, spec }),
+  stop: (tab: number) => invoke<void>("stop", { tab }),
+  /** The folder meant by what was typed in the address bar, or null when it is only a word to look for. */
+  resolve: (base: string, text: string) => invoke<string | null>("resolve", { base, text }),
+  closeTab: (tab: number) => invoke<void>("close_tab", { tab }),
+  refresh: (tab: number) => invoke<void>("refresh", { tab }),
+  setView: (tab: number, spec: ViewSpec) => invoke<void>("set_view", { tab, spec }),
+  rows: (tab: number, start: number, end: number) => invoke<{ version: number; start: number; rows: Row[] }>("rows", { tab, start, end }),
+  range: (tab: number, a: number, b: number) => invoke<number[]>("range", { tab, a, b }),
+  resync: (tab: number, ids: number[], focus: number | null) => invoke<{ ids: number[]; focus: number | null }>("resync", { tab, ids, focus }),
+  locate: (tab: number, name: string) => invoke<Found>("locate", { tab, name }),
+  findPrefix: (tab: number, text: string, from: number) => invoke<Found>("find_prefix", { tab, text, from }),
+  home: () => invoke<HomeInfo>("home"),
+  openFile: (tab: number, id: number) => invoke<void>("open_file", { tab, id }),
+  newFolder: (tab: number) => invoke<string>("new_folder", { tab }),
+  rename: (tab: number, id: number, name: string) => invoke<Outcome>("rename", { tab, id, name }),
+  recycle: (tab: number, ids: number[]) => invoke<Outcome>("recycle", { tab, ids }),
+  copy: (tab: number, ids: number[], kind: "copy" | "move") => invoke<void>("copy", { tab, ids, kind }),
+  paste: (tab: number) => invoke<Outcome>("paste", { tab }),
+  dropFiles: (tab: number, files: string[], folder: number | null, internal: boolean) => invoke<Outcome>("drop_files", { tab, files, folder, internal }),
+  windowsMenu: (tab: number, ids: number[]) => invoke<void>("windows_menu", { tab, ids }),
+  sendTo: (tab: number, ids: number[], to: number, kind: "copy" | "move") => invoke<Outcome>("send_to", { tab, ids, to, kind }),
+  undo: () => invoke<string>("undo"),
+  explain: (text: string) => invoke<string>("explain", { text }),
+  library: () => invoke<Library>("library"),
+  setLibrary: (settings: Library["settings"]) => invoke<Library>("set_library", { settings }),
+  forgetVersions: () => invoke<Library>("forget_versions"),
+  /** Without an id: the files that are gone from the open folder. */
+  versions: (tab: number, id: number | null) => invoke<Version[]>("versions", { tab, id }),
+  bringBack: (tab: number, version: number) => invoke<string>("bring_back", { tab, version }),
+  previewText: (tab: number, id: number) => invoke<{ text: string; more: boolean } | null>("preview_text", { tab, id }),
+  dragOut: (tab: number, ids: number[]) => invoke<void>("drag_out", { tab, ids }),
+};
+
+/** The address of a file's picture, its icon, or the file itself. Changes with the file, so nothing old is shown. */
+export const fileUrl = (kind: "thumb" | "icon" | "file", tab: number, row: Row, size?: number) =>
+  `http://vynk.localhost/${kind}/${tab}/${row.id}${size ? `/${size}` : ""}?${row.modified}-${row.size}`;

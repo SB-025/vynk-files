@@ -1,0 +1,18 @@
+//! The VynK Files engine: everything that touches the disk or Windows. It knows nothing about the interface.
+//! Functions here block, so call them from a worker thread.
+pub mod ask;
+pub mod brain;
+pub mod clipboard;
+pub mod entry;
+pub mod extract;
+pub mod library;
+pub mod listing;
+pub mod ops;
+pub mod paths;
+pub mod places;
+pub mod preview;
+pub mod search;
+pub mod session;
+pub mod shell;
+pub mod undo;
+pub mod view;

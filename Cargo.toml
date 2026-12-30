@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["crates/vynk-core", "src-tauri"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Sorting 100,000 names should stay fast in development builds too.
+[profile.dev.package.vynk-core]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+# For trying changes at near-release speed without the slow final link: cargo build --profile fast
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

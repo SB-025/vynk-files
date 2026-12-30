@@ -1,0 +1,14 @@
+[package]
+name = "vynk-files"
+version.workspace = true
+edition.workspace = true
+description = "VynK Files: a file manager for Windows"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+parking_lot = "0.12"
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", features = [] }
+vynk-core = { path = "../crates/vynk-core" }

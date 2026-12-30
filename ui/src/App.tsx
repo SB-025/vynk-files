@@ -1,0 +1,238 @@
+import { Home as HomeIcon, Plus, Settings as Cog, Sparkles, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, type HomeInfo } from "./api";
+import Browser from "./Browser";
+import { parseSearch, searchPath, title } from "./format";
+import { PlaceIcon } from "./icons";
+import Settings from "./Settings";
+
+/** `history` holds folder paths; "" is Home. The engine knows a pane by its id. */
+type Pane = { id: number; history: string[]; at: number };
+/** One pane, or two side by side. `focus` is the one that keys and the sidebar act on. */
+type Tab = { id: number; panes: Pane[]; focus: number };
+type State = { tabs: Tab[]; active: number };
+export type Say = (what: unknown, undo?: boolean) => void;
+
+/** Smart folders: searches with a name. */
+type Smart = { name: string; path: string };
+const savedSmart = (): Smart[] => {
+  try {
+    const list = JSON.parse(localStorage.getItem("smart") ?? "");
+    if (Array.isArray(list)) return list;
+  } catch {
+    // the first start
+  }
+  return ["PDFs this month", "Photos this month", "Files over 500 MB"].map((name) => ({ name, path: searchPath("", name.toLowerCase()) }));
+};
+
+let nextId = 1;
+const newPane = (path = ""): Pane => ({ id: nextId++, history: [path], at: 0 });
+const newTab = (path = ""): Tab => ({ id: nextId++, panes: [newPane(path)], focus: 0 });
+const pathOf = (p: Pane) => p.history[p.at];
+
+export default function App() {
+  const [{ tabs, active }, setState] = useState<State>(() => {
+    const t = newTab();
+    return { tabs: [t], active: t.id };
+  });
+  const [home, setHome] = useState<HomeInfo>({ places: [], drives: [] });
+  const [toast, setToast] = useState<{ text: string; undo?: boolean } | null>(null);
+  const toastTimer = useRef(0);
+  const [settings, setSettings] = useState(false);
+  const [smart, setSmart] = useState(savedSmart);
+  const keepSmart = useCallback((list: Smart[]) => {
+    localStorage.setItem("smart", JSON.stringify(list));
+    setSmart(list);
+  }, []);
+
+  const say = useCallback<Say>((what, undo) => {
+    setToast({ text: String(what), undo });
+    clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 7000);
+  }, []);
+  const undo = useCallback(() => void api.undo().then(say, say), [say]);
+
+  const loadHome = useCallback(() => void api.home().then(setHome, say), [say]);
+  useEffect(() => {
+    loadHome();
+    // a USB stick may have come or gone while another window was in front
+    window.addEventListener("focus", loadHome);
+    return () => window.removeEventListener("focus", loadHome);
+  }, [loadHome]);
+
+  const change = useCallback((id: number, f: (t: Tab) => Tab) => setState((s) => ({ ...s, tabs: s.tabs.map((t) => (t.id === id ? f(t) : t)) })), []);
+  const go = useCallback((pane: number, to: string | number) => {
+    const move = (p: Pane): Pane => {
+      if (p.id !== pane) return p;
+      if (typeof to === "number") return { ...p, at: Math.min(Math.max(p.at + to, 0), p.history.length - 1) };
+      if (pathOf(p) === to) return p;
+      return { ...p, history: [...p.history.slice(0, p.at + 1), to], at: p.at + 1 };
+    };
+    setState((s) => ({ ...s, tabs: s.tabs.map((t) => (t.panes.some((p) => p.id === pane) ? { ...t, panes: t.panes.map(move) } : t)) }));
+  }, []);
+  const openTab = useCallback((path = "") => {
+    const t = newTab(path);
+    setState((s) => ({ tabs: [...s.tabs, t], active: t.id }));
+  }, []);
+  const closeTab = useCallback(
+    (tab: Tab) => {
+      tab.panes.forEach((p) => void api.closeTab(p.id));
+      setState((s) => {
+        const at = s.tabs.findIndex((t) => t.id === tab.id);
+        let rest = s.tabs.filter((t) => t.id !== tab.id);
+        if (!rest.length) rest = [newTab()];
+        return { tabs: rest, active: s.active === tab.id ? rest[Math.min(at, rest.length - 1)].id : s.active };
+      });
+    },
+    [],
+  );
+  /** Opens a second pane on the same folder, or closes the one that is not in use. */
+  const split = useCallback(
+    (tab: Tab) => {
+      const [here, other] = [tab.panes[tab.focus], tab.panes[1 - tab.focus]];
+      if (other) void api.closeTab(other.id);
+      const second = newPane(pathOf(here));
+      change(tab.id, (t) => (other ? { ...t, panes: [here], focus: 0 } : { ...t, panes: [here, second], focus: 1 }));
+    },
+    [change],
+  );
+
+  const here = tabs.find((t) => t.id === active)!;
+  const pane = here.panes[here.focus];
+  const herePath = pathOf(pane);
+
+  const onKey = (e: KeyboardEvent) => {
+    const k = e.key.toLowerCase();
+    if (settings) return;
+    if (k === "f6" && here.panes[1]) {
+      e.preventDefault();
+      return change(active, (t) => ({ ...t, focus: 1 - t.focus }));
+    }
+    if (!e.ctrlKey || e.altKey) return;
+    if (k === "t") openTab();
+    else if (k === "w") closeTab(here);
+    else if (k === "\\") split(here);
+    else if (k === "z" && !(e.target instanceof HTMLInputElement)) {
+      if (!e.repeat && !e.shiftKey) undo();
+    } else if (k === "tab")
+      setState((s) => {
+        const at = s.tabs.findIndex((t) => t.id === s.active);
+        return { ...s, active: s.tabs[(at + (e.shiftKey ? -1 : 1) + s.tabs.length) % s.tabs.length].id };
+      });
+    // the web view's own shortcuts have no place in a file manager
+    else if (!["r", "p", "g", "j"].includes(k)) return;
+    e.preventDefault();
+  };
+  const keyRef = useRef(onKey);
+  keyRef.current = onKey;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => keyRef.current(e);
+    const menu = (e: MouseEvent) => {
+      if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+    };
+    window.addEventListener("keydown", key);
+    window.addEventListener("contextmenu", menu);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("contextmenu", menu);
+    };
+  }, []);
+
+  const side = (path: string, name: string, icon: React.ReactNode) => (
+    <button
+      key={path}
+      className={herePath === path ? "side on" : "side"}
+      title={path || name}
+      onClick={() => go(pane.id, path)}
+      onAuxClick={(e) => e.button === 1 && openTab(path)}
+    >
+      {icon}
+      <span>{name}</span>
+    </button>
+  );
+  const tabTitle = (t: Tab) => t.panes.map((p) => title(pathOf(p))).join(" | ");
+  const tabHint = (t: Tab) => t.panes.map((p) => (parseSearch(pathOf(p)) ? title(pathOf(p)) : pathOf(p) || "Home")).join("\n");
+
+  return (
+    <div className="app">
+      <div className="tabs" role="tablist">
+        {tabs.map((t) => (
+          <div
+            key={t.id}
+            role="tab"
+            aria-selected={t.id === active}
+            className={t.id === active ? "tab on" : "tab"}
+            title={tabHint(t)}
+            onMouseDown={(e) => e.button === 0 && setState((s) => ({ ...s, active: t.id }))}
+            onAuxClick={(e) => e.button === 1 && closeTab(t)}
+          >
+            <span>{tabTitle(t)}</span>
+            <button aria-label="Close tab" onMouseDown={(e) => e.stopPropagation()} onClick={() => closeTab(t)}>
+              <X size={14} />
+            </button>
+          </div>
+        ))}
+        <button className="icon" aria-label="New tab" title="New tab (Ctrl+T)" onClick={() => openTab()}>
+          <Plus size={16} />
+        </button>
+      </div>
+      <nav className="sidebar" aria-label="Places">
+        {side("", "Home", <HomeIcon size={17} />)}
+        <h2>Folders</h2>
+        {home.places.map((p) => side(p.path, p.name, <PlaceIcon kind={p.kind} />))}
+        <h2>Drives</h2>
+        {home.drives.map((d) => side(d.path, d.name, <PlaceIcon kind={d.kind} />))}
+        {smart.length > 0 && <h2>Smart folders</h2>}
+        {smart.map((f) => (
+          <div key={f.path} className="smart">
+            {side(f.path, f.name, <Sparkles size={17} />)}
+            <button aria-label={`Remove ${f.name}`} title="Remove from this list. No files are deleted." onClick={() => keepSmart(smart.filter((x) => x !== f))}>
+              <X size={14} />
+            </button>
+          </div>
+        ))}
+        <button className="side foot" onClick={() => setSettings(true)}>
+          <Cog size={17} />
+          <span>Settings</span>
+        </button>
+      </nav>
+      <main>
+        {tabs.map((t) => (
+          <div key={t.id} className="panes" style={{ visibility: t.id === active ? "visible" : "hidden" }}>
+            {t.panes.map((p, i) => (
+              <Browser
+                key={p.id}
+                tab={p.id}
+                visible={t.id === active}
+                active={t.id === active && i === t.focus && !settings}
+                other={t.panes[1 - i] ? { id: t.panes[1 - i].id, path: pathOf(t.panes[1 - i]) } : null}
+                path={pathOf(p)}
+                canBack={p.at > 0}
+                canForward={p.at < p.history.length - 1}
+                home={home}
+                go={go}
+                openTab={openTab}
+                focusPane={() => t.focus !== i && change(t.id, (x) => ({ ...x, focus: i }))}
+                split={() => split({ ...t, focus: i })}
+                say={say}
+                isSaved={smart.some((f) => f.path === pathOf(p))}
+                saveSearch={(name) => keepSmart([...smart, { name, path: pathOf(p) }])}
+                openSettings={() => setSettings(true)}
+              />
+            ))}
+          </div>
+        ))}
+      </main>
+      {settings && <Settings close={() => setSettings(false)} say={say} />}
+      {toast && (
+        <div className="toast" role="alert">
+          {toast.text}
+          {toast.undo && <button className="undo" onClick={undo}>Undo</button>}
+          <button aria-label="Dismiss" onClick={() => setToast(null)}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

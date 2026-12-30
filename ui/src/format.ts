@@ -1,0 +1,59 @@
+const number = new Intl.NumberFormat();
+const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+export const count = (n: number) => number.format(n);
+export const items = (n: number) => `${count(n)} ${n === 1 ? "item" : "items"}`;
+
+export function size(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  let v = bytes;
+  let u = -1;
+  do {
+    v /= 1024;
+    u++;
+  } while (v >= 999.5 && u < 4);
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${["KB", "MB", "GB", "TB", "PB"][u]}`;
+}
+
+/** Some files carry no date at all, which Windows stores as the year 1601. */
+export const when = (ms: number) => (ms < -11_000_000_000_000 ? "" : date.format(ms));
+
+export function ext(name: string): string {
+  const i = name.lastIndexOf(".");
+  return i > 0 ? name.slice(i + 1).toLowerCase() : "";
+}
+
+/** Folders from the top down, each with its full path. */
+export function crumbs(path: string): { name: string; path: string }[] {
+  const share = path.startsWith("\\\\");
+  const parts = path.split("\\").filter(Boolean);
+  const top = share ? `\\\\${parts.slice(0, 2).join("\\")}` : `${parts[0]}\\`;
+  const out = [{ name: share ? top : parts[0], path: top }];
+  for (const name of parts.slice(share ? 2 : 1)) {
+    const last = out[out.length - 1].path;
+    out.push({ name, path: last.endsWith("\\") ? last + name : `${last}\\${name}` });
+  }
+  return out;
+}
+
+/** Search results have a place in a tab's history too: what was looked for, and in which folder ("" is the whole PC). */
+export const searchPath = (base: string, text: string) => `search:${text}\n${base}`;
+export function parseSearch(path: string): { text: string; base: string } | null {
+  if (!path.startsWith("search:")) return null;
+  const [text, base] = path.slice(7).split("\n");
+  return { text, base };
+}
+
+/** The folder above, or "" (Home) at the top. Above search results is the folder that was searched. */
+export function parent(path: string): string {
+  const search = parseSearch(path);
+  if (search) return search.base;
+  const c = crumbs(path);
+  return c.length > 1 ? c[c.length - 2].path : "";
+}
+
+export function title(path: string): string {
+  const search = parseSearch(path);
+  return search ? `Search: ${search.text}` : path ? crumbs(path).at(-1)!.name : "Home";
+}
+export const join = (dir: string, name: string) => (dir.endsWith("\\") ? dir + name : `${dir}\\${name}`);

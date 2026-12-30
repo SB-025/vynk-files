@@ -1,0 +1,811 @@
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Columns2, Eye, EyeOff, FolderPlus, LayoutGrid, List, RotateCw, Search, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import type { Say } from "./App";
+import { api, type HomeInfo, type Outcome, type Row, type SortKey, type Status, type ViewSpec } from "./api";
+import { count, crumbs, ext, items, join, parent, parseSearch, searchPath, size, title, when } from "./format";
+import { PlaceIcon } from "./icons";
+import Preview, { Thumb } from "./Preview";
+import SmartNotice from "./SmartNotice";
+import Versions from "./Versions";
+
+const ROW = 32;
+const PAGE = 200;
+/** A tile of the picture view. */
+const TILE = { width: 132, height: 142 };
+const EMPTY: Status = { tab: 0, path: "", version: 0, count: 0, total: 0, loading: false, error: null, limited: false };
+
+/** The pane whose files are being dragged: a drop back into this window moves instead of copies. */
+let draggingFrom: number | null = null;
+
+type Selection = { ids: Set<number>; anchor: number; focus: number; focusId: number | null };
+const NONE: Selection = { ids: new Set(), anchor: 0, focus: 0, focusId: null };
+
+const savedView = (): Pick<ViewSpec, "sort" | "desc" | "showHidden"> => {
+  try {
+    const v = JSON.parse(localStorage.getItem("view") ?? "");
+    if (["name", "modified", "type", "size"].includes(v.sort)) return { sort: v.sort, desc: !!v.desc, showHidden: !!v.showHidden };
+  } catch {
+    // nothing saved yet
+  }
+  return { sort: "name", desc: false, showHidden: false };
+};
+
+type Props = {
+  tab: number;
+  /** Its tab is in front. */
+  visible: boolean;
+  /** It is the pane that keys act on. */
+  active: boolean;
+  other: { id: number; path: string } | null;
+  path: string;
+  canBack: boolean;
+  canForward: boolean;
+  home: HomeInfo;
+  go: (tab: number, to: string | number) => void;
+  openTab: (path?: string) => void;
+  focusPane: () => void;
+  split: () => void;
+  say: Say;
+  isSaved: boolean;
+  saveSearch: (name: string) => void;
+  openSettings: () => void;
+};
+
+export default function Browser({ tab, visible, active, other, path, canBack, canForward, home, go, openTab, focusPane, split, say, isSaved, saveSearch, openSettings }: Props) {
+  const [status, setStatus] = useState<Status>(EMPTY);
+  const search = useMemo(() => parseSearch(path), [path]);
+  /** What is in the search box. In a folder it filters at once; Enter looks in subfolders too. */
+  const [text, setText] = useState("");
+  const [spec, setSpec] = useState<ViewSpec>(() => ({ ...savedView(), filter: "" }));
+  const [renaming, setRenaming] = useState<number | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; row: Row | null } | null>(null);
+  const [drop, setDrop] = useState<{ id: number | null; name: string } | null>(null);
+  const [editingPath, setEditingPath] = useState(false);
+  const [peek, setPeek] = useState(false);
+  /** Whose earlier versions are shown; null stands for the files that are gone from this folder. */
+  const [past, setPast] = useState<Row | null | undefined>(undefined);
+  const [understood, setUnderstood] = useState("");
+  const [tiles, setTiles] = useState(() => localStorage.getItem("tiles") === "1");
+  const [width, setWidth] = useState(800);
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  // Kept in a ref, not in state: the next key or click must see it at once, before React has drawn anything.
+  const selection = useRef<Selection>(NONE);
+  const sel = selection.current;
+  const setSel = useCallback((next: Selection | ((old: Selection) => Selection)) => {
+    selection.current = typeof next === "function" ? next(selection.current) : next;
+    redraw();
+  }, []);
+  /** Keys act strictly one after another: a quick Down, Delete must never delete the item before. */
+  const keys = useRef<Promise<unknown>>(Promise.resolve());
+
+  const scroller = useRef<HTMLDivElement>(null);
+  const filterBox = useRef<HTMLInputElement>(null);
+  /** The name to select once it shows up in the list, and whether to start renaming it. */
+  const pending = useRef<{ name: string; rename?: boolean } | null>(null);
+  const cache = useRef({ path: "", version: -1, rows: new Map<number, Row>(), asked: new Set<string>() });
+  const cameFrom = useRef(path);
+  /** The item to select in the folder that is opened next. */
+  const arrive = useRef<string | null>(null);
+  const typed = useRef({ text: "", at: 0 });
+  // handlers registered once still have to see today's values
+  const now = useRef({ status, spec, path });
+  now.current = { status, spec, path };
+
+  const accept = useCallback((s: Status) => setStatus((old) => (s.version > old.version ? s : old)), []);
+  useEffect(() => {
+    const off = listen<Status>("status", (e) => e.payload.tab === tab && accept(e.payload));
+    return () => void off.then((f) => f());
+  }, [tab, accept]);
+
+  // ---------------------------------------------------------------- opening a folder
+  useEffect(() => {
+    const from = cameFrom.current;
+    cameFrom.current = path;
+    // going up selects the folder we came out of
+    if (arrive.current) pending.current = { name: arrive.current };
+    else if (from !== path && from && !parseSearch(from) && parent(from) === path && path) pending.current = { name: title(from) };
+    else if (from !== path) pending.current = null;
+    arrive.current = null;
+    setSel(NONE);
+    setRenaming(null);
+    setMenu(null);
+    setPeek(false);
+    setPast(undefined);
+    setUnderstood("");
+    setEditingPath(false);
+    scroller.current?.scrollTo(0, 0);
+    const search = parseSearch(path);
+    setText(search?.text ?? "");
+    if (!path) {
+      if (from) api.stop(tab).catch(say);
+      return;
+    }
+    const fresh: ViewSpec = { ...savedView(), filter: "", ...(search && { sort: "match", desc: false }) };
+    setSpec(fresh);
+    if (search) {
+      api.search(tab, path, search.base, search.text, fresh).then(accept, say);
+      api.explain(search.text).then(setUnderstood, () => {});
+    } else api.open(tab, path, fresh).then(accept, say);
+  }, [tab, path, accept, say, setSel]);
+
+  const changeView = (part: Partial<ViewSpec>) => {
+    const next = { ...now.current.spec, ...part };
+    setSpec(next);
+    const saved = search ? savedView() : next;
+    localStorage.setItem("view", JSON.stringify({ sort: saved.sort, desc: saved.desc, showHidden: next.showHidden }));
+    // hidden folders were not looked into, so this needs a new search
+    if (search && part.showHidden !== undefined) api.search(tab, path, search.base, search.text, next).then(accept, say);
+    else if (path) api.setView(tab, next).catch(say);
+  };
+
+  // ---------------------------------------------------------------- rows on screen
+  const onScreen = status.path === path || !path ? status : { ...EMPTY, loading: true };
+  const total = path ? onScreen.count : 0;
+  /** Items beside each other: one in the list, several in the picture view. */
+  const across = tiles ? Math.max(1, Math.floor((width - 16) / TILE.width)) : 1;
+  const rowHeight = tiles ? TILE.height : ROW;
+  const virtual = useVirtualizer({ count: Math.ceil(total / across), getScrollElement: () => scroller.current, estimateSize: () => rowHeight, overscan: tiles ? 2 : 12 });
+  useLayoutEffect(() => virtual.measure(), [virtual, rowHeight, across]);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const watch = new ResizeObserver(() => setWidth(el.clientWidth));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [path === ""]);
+  const shown = virtual.getVirtualItems();
+  const first = (shown[0]?.index ?? 0) * across;
+  const last = Math.min(((shown.at(-1)?.index ?? -1) + 1) * across, total) - 1;
+
+  if (cache.current.path !== status.path) cache.current = { path: status.path, version: -1, rows: new Map(), asked: new Set() };
+  useEffect(() => {
+    for (let p = Math.floor(first / PAGE); p <= Math.floor(last / PAGE); p++) {
+      const key = `${status.version}/${p}`;
+      const c = cache.current;
+      if (c.asked.has(key)) continue;
+      c.asked.add(key);
+      api.rows(tab, p * PAGE, (p + 1) * PAGE).then((r) => {
+        // the old rows stay on screen until the first new ones are here, so a refresh does not flicker
+        if (cache.current !== c || r.version < c.version) return;
+        if (r.version > c.version) {
+          c.version = r.version;
+          c.rows = new Map();
+        }
+        r.rows.forEach((row, k) => c.rows.set(r.start + k, row));
+        redraw();
+      }, say);
+    }
+  }, [tab, status.version, first, last, say]);
+
+  // ---------------------------------------------------------------- selection
+  const focusRow = useCallback((at: number) => virtual.scrollToIndex(Math.floor(at / across), { align: "auto" }), [virtual, across]);
+
+  const pickOnly = useCallback(
+    (at: number, id: number) => {
+      setSel({ ids: new Set([id]), anchor: at, focus: at, focusId: id });
+      focusRow(at);
+    },
+    [focusRow, setSel],
+  );
+
+  // after every change of the list: forget what is gone, follow what moved, select what was just made
+  useEffect(() => {
+    let stale = false;
+    const sel = selection.current;
+    const want = pending.current;
+    (async () => {
+      if (want) {
+        const found = await api.locate(tab, want.name);
+        if (stale) return;
+        if (found) {
+          pending.current = null;
+          pickOnly(...found);
+          if (want.rename) setRenaming(found[1]);
+          return;
+        }
+      }
+      if (!sel.ids.size && sel.focusId === null) return;
+      const r = await api.resync(tab, [...sel.ids], sel.focusId);
+      if (stale) return;
+      setSel((s) => {
+        if (s !== sel) return s; // changed by hand meanwhile
+        const focus = r.focus ?? Math.max(0, Math.min(s.focus, now.current.status.count - 1));
+        return { ids: new Set(r.ids), anchor: focus, focus, focusId: r.focus === null ? null : s.focusId };
+      });
+    })().catch(() => {}); // the tab was closed
+    return () => {
+      stale = true;
+    };
+  }, [tab, status.version, pickOnly, setSel]);
+
+  const extendTo = async (at: number, anchor = selection.current.anchor) => {
+    const [ids, focused] = await Promise.all([api.range(tab, anchor, at), api.range(tab, at, at)]);
+    setSel({ ids: new Set(ids), anchor, focus: at, focusId: focused[0] ?? null });
+    focusRow(at);
+  };
+  const moveTo = async (at: number, extend: boolean) => {
+    const n = now.current.status.count;
+    if (!n) return;
+    at = Math.max(0, Math.min(at, n - 1));
+    if (extend) return extendTo(at);
+    const [id] = await api.range(tab, at, at);
+    if (id !== undefined) pickOnly(at, id);
+  };
+  const selectAll = async () => {
+    const ids = await api.range(tab, 0, Math.max(0, now.current.status.count - 1));
+    setSel((s) => ({ ...s, ids: new Set(ids) }));
+  };
+
+  // ---------------------------------------------------------------- actions
+  const attempt = async (f: () => Promise<unknown>) => {
+    try {
+      await f();
+    } catch (e) {
+      say(e);
+    }
+  };
+  /** Runs a file operation and offers to undo it, where that helps. */
+  const operate = (f: () => Promise<Outcome>, what?: string) =>
+    attempt(async () => {
+      const r = await f();
+      const n = `${count(r.undoable)} ${r.undoable === 1 ? "item" : "items"}`;
+      if (r.lost) say(`${count(r.lost)} ${r.lost === 1 ? "item" : "items"} can't be undone: replaced a file, joined a folder or deleted for good.`);
+      else if (what && r.undoable) say(what.replace("#", n), true);
+    });
+  const chosen = () => [...selection.current.ids];
+  const fullPath = (row: Row) => join(row.folder ?? path, row.name);
+  const openRow = (row: Row) => (row.dir ? go(tab, fullPath(row)) : void attempt(() => api.openFile(tab, row.id)));
+  const rowOf = (id: number) => [...cache.current.rows.values()].find((r) => r.id === id);
+  const act = {
+    open: () => {
+      const ids = chosen();
+      const row = ids.length === 1 ? rowOf(ids[0]) : undefined;
+      if (row) openRow(row);
+    },
+    copy: () => chosen().length && attempt(() => api.copy(tab, chosen(), "copy")),
+    cut: () => chosen().length && attempt(() => api.copy(tab, chosen(), "move")),
+    paste: () => operate(() => api.paste(tab)),
+    recycle: () => chosen().length && operate(() => api.recycle(tab, chosen()), "Moved # to the Recycle Bin."),
+    copyOver: () => other && chosen().length && operate(() => api.sendTo(tab, chosen(), other.id, "copy"), `Copied # to ${title(other.path)}.`),
+    moveOver: () => other && chosen().length && operate(() => api.sendTo(tab, chosen(), other.id, "move"), `Moved # to ${title(other.path)}.`),
+    versions: () => {
+      const row = chosen().length === 1 ? rowOf(chosen()[0]) : undefined;
+      if (row && !row.dir) setPast(row);
+    },
+    deleted: () => setPast(null),
+    preview: () => setPeek((on) => !on && selection.current.focusId !== null),
+    rename: () => chosen().length === 1 && setRenaming(chosen()[0]),
+    location: () => {
+      const row = chosen().length === 1 ? rowOf(chosen()[0]) : undefined;
+      if (!row?.folder) return;
+      arrive.current = row.name;
+      go(tab, row.folder);
+    },
+    newFolder: () =>
+      !search && attempt(async () => {
+        const name = await api.newFolder(tab);
+        const found = await api.locate(tab, name);
+        if (found) {
+          pickOnly(...found);
+          setRenaming(found[1]);
+        } else pending.current = { name, rename: true };
+      }),
+    refresh: () => attempt(async () => (search ? accept(await api.search(tab, path, search.base, search.text, now.current.spec)) : api.refresh(tab))),
+    windowsMenu: () => chosen().length && attempt(() => api.windowsMenu(tab, chosen())),
+  };
+  /** A path or a folder's name opens it. Anything else is looked for here and in subfolders, or on the whole PC from Home. */
+  const submitAddress = (text: string) =>
+    attempt(async () => {
+      const word = text.toLowerCase();
+      const base = search ? search.base : path;
+      const place = base ? undefined : [...home.places, ...home.drives].find((p) => p.name.toLowerCase() === word);
+      const to = place?.path ?? (await api.resolve(base, text));
+      go(tab, to ?? searchPath(base, text));
+    });
+  const searchDeep = () => text.trim() && go(tab, searchPath(search ? search.base : path, text.trim()));
+  const finishRename = (row: Row, name: string | null) => {
+    setRenaming(null);
+    scroller.current?.focus();
+    if (name === null || name === row.name) return;
+    void attempt(async () => {
+      if (!(await api.rename(tab, row.id, name)).undoable || search) return;
+      const found = await api.locate(tab, name);
+      if (found) pickOnly(...found);
+      else pending.current = { name };
+    });
+  };
+
+  // ---------------------------------------------------------------- keyboard
+  const onKey = (e: KeyboardEvent) => {
+    const typing = e.target instanceof HTMLInputElement;
+    const ctrl = e.ctrlKey && !e.altKey;
+    const k = e.key;
+    const low = k.toLowerCase();
+    const page = Math.max(1, Math.floor((scroller.current?.clientHeight ?? 0) / rowHeight) - (tiles ? 0 : 2)) * across;
+    const does = (f: () => unknown) => {
+      e.preventDefault();
+      f();
+    };
+    if (menu) {
+      if (k === "Escape") does(() => setMenu(null));
+      return;
+    }
+    if (past !== undefined) {
+      if (k === "Escape") does(() => setPast(undefined));
+      return;
+    }
+    if (peek && k === "Escape") return does(() => setPeek(false));
+    if (ctrl && low === "l") return does(() => setEditingPath(true));
+    if (ctrl && low === "f") return does(() => filterBox.current?.select());
+    if (k === "F5") return does(act.refresh);
+    if (e.altKey && k === "ArrowLeft") return does(() => go(tab, -1));
+    if (e.altKey && k === "ArrowRight") return does(() => go(tab, 1));
+    if (e.altKey && k === "ArrowUp") return does(() => path && go(tab, parent(path)));
+    // on Home, typing starts a search
+    if (!path && !typing && !e.ctrlKey && !e.altKey && !e.metaKey && k.length === 1 && k !== " ") return filterBox.current?.focus();
+    if (typing || !path) return;
+    const queue = (f: () => unknown) => does(() => (keys.current = keys.current.then(() => attempt(async () => f()))));
+    if (ctrl && e.shiftKey && low === "n") return does(act.newFolder);
+    if (ctrl && !e.shiftKey) {
+      if (low === "a") return queue(selectAll);
+      if (low === "c") return queue(() => void act.copy());
+      if (low === "x") return queue(() => void act.cut());
+      if (low === "v") return does(act.paste);
+    }
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    // a focused button keeps Enter and Space for itself
+    if (e.target instanceof HTMLButtonElement && (k === "Enter" || k === " ")) return;
+    const focused = () => (selection.current.focusId === null ? -1 : selection.current.focus);
+    const extend = e.shiftKey;
+    const to = (where: (at: number) => number) => queue(() => moveTo(where(focused()), extend));
+    if (k === "ArrowDown") return to((at) => at + across);
+    if (k === "ArrowUp") return to((at) => (at < across ? Math.max(at, 0) : at - across));
+    if (tiles && k === "ArrowRight") return to((at) => at + 1);
+    if (tiles && k === "ArrowLeft") return to((at) => at - 1);
+    if (k === " ") return queue(() => act.preview());
+    if (k === "PageDown") return to((at) => at + page);
+    if (k === "PageUp") return to((at) => at - page);
+    if (k === "Home") return to(() => 0);
+    if (k === "End") return to(() => now.current.status.count - 1);
+    if (k === "Enter") return queue(() => void act.open());
+    if (k === "Backspace") return does(() => go(tab, parent(path)));
+    if (k === "F2") return queue(() => void act.rename());
+    if (k === "Delete" && !e.shiftKey) return queue(() => void act.recycle());
+    if (k === "Escape") return does(() => setSel((s) => ({ ...s, ids: new Set() })));
+    if (k.length === 1 && k !== " ") {
+      const t = typed.current;
+      const fresh = e.timeStamp - t.at > 900;
+      typed.current = { text: fresh ? k : t.text + k, at: e.timeStamp };
+      // the first letter moves on to the next match, further letters narrow it down
+      const { text } = typed.current;
+      queue(async () => {
+        const at = focused();
+        const found = await api.findPrefix(tab, text, Math.max(0, fresh ? at + 1 : at));
+        if (found) pickOnly(...found);
+      });
+    }
+  };
+  const keyRef = useRef(onKey);
+  keyRef.current = onKey;
+  useEffect(() => {
+    if (!active) return;
+    const f = (e: KeyboardEvent) => keyRef.current(e);
+    window.addEventListener("keydown", f);
+    return () => window.removeEventListener("keydown", f);
+  }, [active]);
+
+  // ---------------------------------------------------------------- mouse and dragging
+  const press = (e: React.MouseEvent, at: number, row: Row) => {
+    if (renaming === row.id) return;
+    focusPane();
+    scroller.current?.focus();
+    const was = sel.ids.has(row.id);
+    if (e.button === 2) {
+      if (!was) pickOnly(at, row.id);
+      return;
+    }
+    if (e.button === 1) {
+      e.preventDefault();
+      if (row.dir) openTab(fullPath(row));
+      return;
+    }
+    if (e.shiftKey) return void attempt(() => extendTo(at));
+    if (e.ctrlKey) {
+      const ids = new Set(sel.ids);
+      if (!ids.delete(row.id)) ids.add(row.id);
+      return setSel({ ids, anchor: at, focus: at, focusId: row.id });
+    }
+    if (!was) pickOnly(at, row.id);
+    const ids = was ? [...sel.ids] : [row.id];
+    const { clientX: x, clientY: y } = e;
+    const stop = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    const up = () => {
+      stop();
+      // a plain click on one of several selected items selects just that one
+      if (was) pickOnly(at, row.id);
+    };
+    const move = (m: MouseEvent) => {
+      if (Math.hypot(m.clientX - x, m.clientY - y) < 6) return;
+      stop();
+      draggingFrom = tab;
+      void attempt(() => api.dragOut(tab, ids)).then(() => setTimeout(() => (draggingFrom = null), 300));
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
+  useEffect(() => {
+    if (!visible || !path) return;
+    const under = (p: { x: number; y: number }) => {
+      const el = document.elementFromPoint(p.x / devicePixelRatio, p.y / devicePixelRatio);
+      if (!el || !scroller.current?.contains(el)) return null;
+      const row = el.closest<HTMLElement>("[data-folder]");
+      const id = row ? Number(row.dataset.folder) : null;
+      if (id !== null && draggingFrom === tab && selection.current.ids.has(id)) return null;
+      return { id, name: row?.dataset.name ?? title(path) };
+    };
+    const off = getCurrentWebview().onDragDropEvent(({ payload: p }) => {
+      if (p.type === "leave") return setDrop(null);
+      const target = under(p.position);
+      if (p.type !== "drop") return setDrop((d) => (d?.id === target?.id && d?.name === target?.name ? d : target));
+      setDrop(null);
+      if (target && p.paths.length) api.dropFiles(tab, p.paths, target.id, draggingFrom !== null).catch(say);
+    });
+    return () => void off.then((f) => f());
+  }, [visible, tab, path, say]);
+
+  useEffect(() => {
+    if (active && !editingPath && renaming === null) scroller.current?.focus();
+  }, [active, path, editingPath, renaming]);
+
+  // while the next row is still on its way, the last one stays
+  const lastPeeked = useRef<Row | undefined>(undefined);
+  const peeked = sel.focusId === null ? undefined : (rowOf(sel.focusId) ?? lastPeeked.current);
+  lastPeeked.current = peeked;
+
+  const clearSearch = () => {
+    setText("");
+    if (search) go(tab, search.base);
+    else if (path) changeView({ filter: "" });
+  };
+  const headers: [SortKey, string][] = [["name", "Name"], ["modified", "Modified"], ["type", "Type"], ["size", "Size"]];
+
+  return (
+    <section className={`browser${other ? " half" : ""}${active ? " active" : ""}`} aria-hidden={!visible} onMouseDownCapture={focusPane}>
+      <div className="toolbar">
+        <button className="icon" aria-label="Back" title="Back (Alt+Left)" disabled={!canBack} onClick={() => go(tab, -1)}><ArrowLeft size={17} /></button>
+        <button className="icon" aria-label="Forward" title="Forward (Alt+Right)" disabled={!canForward} onClick={() => go(tab, 1)}><ArrowRight size={17} /></button>
+        <button className="icon" aria-label="Up" title="Up (Alt+Up)" disabled={!path} onClick={() => go(tab, parent(path))}><ArrowUp size={17} /></button>
+        <button className="icon" aria-label="Refresh" title="Refresh (F5)" disabled={!path} onClick={act.refresh}><RotateCw size={15} /></button>
+        <AddressBar path={path} editing={editingPath} setEditing={setEditingPath} go={(p) => go(tab, p)} submit={submitAddress} />
+            <label className="filter">
+              <Search size={15} />
+              <input
+                ref={filterBox}
+                value={text}
+                placeholder={(search ? search.base : path) ? "Search this folder" : "Search this PC"}
+                aria-label="Search"
+                spellCheck={false}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  if (path && !search) changeView({ filter: e.target.value });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    return searchDeep();
+                  }
+                  if (e.key === "Escape") clearSearch();
+                  if (path && (e.key === "Escape" || e.key === "ArrowDown")) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    scroller.current?.focus();
+                    if (e.key !== "Escape") void attempt(() => moveTo(0, false));
+                  }
+                }}
+              />
+              {text && <button aria-label="Clear search" onClick={clearSearch}><X size={14} /></button>}
+            </label>
+        {path && (
+          <>
+            <button className="icon" aria-label="New folder" disabled={!!search} title="New folder (Ctrl+Shift+N)" onClick={act.newFolder}><FolderPlus size={17} /></button>
+            <button className="icon" aria-label="Show hidden items" aria-pressed={spec.showHidden} title={spec.showHidden ? "Hide hidden items" : "Show hidden items"} onClick={() => changeView({ showHidden: !spec.showHidden })}>
+              {spec.showHidden ? <Eye size={17} /> : <EyeOff size={17} />}
+            </button>
+            <button
+              className="icon"
+              aria-label={tiles ? "Show as a list" : "Show as pictures"}
+              title={tiles ? "Show as a list" : "Show as pictures"}
+              onClick={() => {
+                localStorage.setItem("tiles", tiles ? "0" : "1");
+                setTiles(!tiles);
+              }}
+            >
+              {tiles ? <List size={17} /> : <LayoutGrid size={17} />}
+            </button>
+          </>
+        )}
+        <button className="icon" aria-label="Two panes" aria-pressed={!!other} title={other ? "Close the other pane (Ctrl+\\)" : "Two panes side by side (Ctrl+\\)"} onClick={split}><Columns2 size={17} /></button>
+      </div>
+
+      {!path ? (
+        <Home home={home} go={(p) => go(tab, p)} notice={<SmartNotice visible={visible} say={say} />} />
+      ) : (
+        <>
+          {spec.filter && (
+            <div className="deeper">
+              Showing matches in this folder only.
+              <button onClick={searchDeep}>Search subfolders too (Enter)</button>
+            </div>
+          )}
+          {search && (
+            <div className="deeper">
+              {understood && <span>{understood}</span>}
+              {isSaved ? <span>Saved as a smart folder</span> : <button onClick={() => saveSearch(search.text)}>Save as a smart folder</button>}
+            </div>
+          )}
+          {search && <SmartNotice visible={visible} say={say} finished={act.refresh} />}
+          <div className={search ? "cols found head" : "cols head"}>
+            {headers.map(([key, name]) => search && key === "type" ? <span key={key} className="type">Location</span> : (
+              <button key={key} className={key} onClick={() => changeView({ sort: key, desc: spec.sort === key ? !spec.desc : key === "modified" || key === "size" })}>
+                {name}
+                {spec.sort === key && (spec.desc ? <ArrowDown size={13} /> : <ArrowUp size={13} />)}
+              </button>
+            ))}
+          </div>
+          <div
+            ref={scroller}
+            className={drop && drop.id === null ? "list target" : "list"}
+            tabIndex={0}
+            role="listbox"
+            aria-label={`Files in ${title(path)}`}
+            aria-multiselectable
+            onMouseDown={(e) => e.target === e.currentTarget && e.nativeEvent.offsetX < e.currentTarget.clientWidth && setSel((s) => ({ ...s, ids: new Set() }))}
+            onContextMenu={(e) => {
+              const id = Number((e.target as HTMLElement).closest<HTMLElement>("[data-id]")?.dataset.id ?? 0);
+              if (!id) setSel((s) => ({ ...s, ids: new Set() }));
+              setMenu({ x: e.clientX, y: e.clientY, row: (id && rowOf(id)) || null });
+            }}
+          >
+            <div className="rows" style={{ height: virtual.getTotalSize() }}>
+              {shown.flatMap((v) => Array.from({ length: Math.min(across, total - v.index * across) }, (_, k) => ({ at: v.index * across + k, k, y: v.start }))).map(({ at, k, y }) => {
+                const row = cache.current.rows.get(at);
+                return (
+                  <div key={at} className={tiles ? "slot tile" : "slot"} style={{ transform: `translate(${tiles ? 8 + k * TILE.width : 0}px, ${y}px)` }}>
+                    {row && (
+                      <div
+                        className={`cols row${search ? " found" : ""}${sel.ids.has(row.id) ? " sel" : ""}${sel.focusId === row.id ? " focus" : ""}${row.hidden ? " dim" : ""}${drop?.id === row.id ? " target" : ""}`}
+                        role="option"
+                        aria-selected={sel.ids.has(row.id)}
+                        title={row.folder ? fullPath(row) + (row.note ? `\n${row.note}` : "") : row.name}
+                        data-id={row.id}
+                        data-name={row.name}
+                        data-folder={row.dir ? row.id : undefined}
+                        onMouseDown={(e) => press(e, at, row)}
+                        onDoubleClick={() => renaming !== row.id && openRow(row)}
+                      >
+                        <span className="name">
+                          <Thumb tab={tab} row={row} px={tiles ? 88 : 20} />
+                          {renaming === row.id ? <RenameBox row={row} done={(n) => finishRename(row, n)} /> : <span>{row.name}</span>}
+                          {row.note && !tiles && renaming !== row.id && <small>{row.note}</small>}
+                        </span>
+                        <span className="modified">{when(row.modified)}</span>
+                        <span className="type">{row.folder ?? (row.dir ? "Folder" : ext(row.name).toUpperCase() || "File")}</span>
+                        <span className="size">{row.dir ? "" : size(row.size)}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {!onScreen.loading && total === 0 && (
+              <div className="empty">
+                {onScreen.error ? (
+                  <>
+                    <p>{onScreen.error}</p>
+                    <button onClick={act.refresh}>Try again</button>
+                  </>
+                ) : search ? (
+                  <p>Nothing called “{search.text}” was found {search.base ? "in this folder or its subfolders" : "on this PC"}.{!spec.showHidden && " Hidden items weren’t searched."}</p>
+                ) : spec.filter ? (
+                  <p>Nothing in this folder matches “{spec.filter}”.</p>
+                ) : onScreen.total ? (
+                  <p>Everything in this folder is hidden.</p>
+                ) : (
+                  <p>This folder is empty.</p>
+                )}
+              </div>
+            )}
+          </div>
+          <footer>
+            <span>{search ? `${onScreen.loading ? "Searching… " : ""}${count(total)}${onScreen.limited ? "+" : ""} found` : onScreen.loading ? `Reading… ${count(onScreen.count)}` : items(total)}</span>
+            {sel.ids.size > 0 && <span>{count(sel.ids.size)} selected</span>}
+            {drop && <span className="hint">{draggingFrom !== null ? `Move to ${drop.name} (hold Ctrl to copy)` : `Copy to ${drop.name} (hold Shift to move)`}</span>}
+          </footer>
+        </>
+      )}
+      {peek && peeked && <Preview tab={tab} row={peeked} close={() => setPeek(false)} open={() => openRow(peeked)} />}
+      {past !== undefined && <Versions tab={tab} row={past} close={() => setPast(undefined)} say={say} openSettings={openSettings} done={(name) => (pending.current = { name })} />}
+      {menu && <Menu at={menu} other={other?.path ? title(other.path) : ""} close={() => setMenu(null)} act={act} many={sel.ids.size > 1} openTab={() => menu.row && openTab(fullPath(menu.row))} />}
+    </section>
+  );
+}
+
+/** Whether the focus went elsewhere in the app. When the user only switches to another window, a box stays open as it is:
+ *  a half-typed name must not be saved. */
+const leftFor = (e: React.FocusEvent) => document.activeElement !== e.target;
+
+function AddressBar({ path, editing, setEditing, go, submit }: { path: string; editing: boolean; setEditing: (on: boolean) => void; go: (path: string) => void; submit: (text: string) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const search = parseSearch(path);
+  const base = search ? search.base : path;
+  // a long path shows its end: the folder we are in
+  useLayoutEffect(() => {
+    if (box.current) box.current.scrollLeft = box.current.scrollWidth;
+  }, [path, editing]);
+  if (editing)
+    return (
+      <input
+        className="address"
+        aria-label="Folder path"
+        autoFocus
+        defaultValue={search ? search.text : path}
+        spellCheck={false}
+        onFocus={(e) => e.target.select()}
+        onBlur={(e) => leftFor(e) && setEditing(false)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" && e.key !== "Escape") return;
+          e.stopPropagation();
+          const text = e.currentTarget.value.trim();
+          setEditing(false);
+          if (e.key === "Enter" && text) submit(text);
+        }}
+      />
+    );
+  return (
+    <div className="address" ref={box} onClick={(e) => e.target === e.currentTarget && setEditing(true)} title={path ? "Click the empty part to type a folder name or path (Ctrl+L)" : undefined}>
+      <button onClick={() => go("")}>Home</button>
+      {base &&
+        crumbs(base).map((c) => (
+          <span key={c.path}>
+            <ChevronRight size={14} />
+            <button onClick={() => go(c.path)}>{c.name}</button>
+          </span>
+        ))}
+      {search && (
+        <span>
+          <ChevronRight size={14} />
+          <b>Results for “{search.text}”</b>
+        </span>
+      )}
+    </div>
+  );
+}
+
+const Home = ({ home, go, notice }: { home: HomeInfo; go: (path: string) => void; notice: React.ReactNode }) => (
+  <div className="home">
+    {notice}
+    <h1>Folders</h1>
+    <div className="cards">
+      {home.places.map((p) => (
+        <button key={p.path} onClick={() => go(p.path)}>
+          <PlaceIcon kind={p.kind} size={22} />
+          <span>{p.name}</span>
+        </button>
+      ))}
+    </div>
+    <h1>Drives</h1>
+    <div className="cards">
+      {home.drives.map((d) => (
+        <button key={d.path} onClick={() => go(d.path)}>
+          <PlaceIcon kind={d.kind} size={22} />
+          <span>
+            {d.name}
+            {d.total > 0 && (
+              <>
+                <i className="bar"><b style={{ width: `${100 - (d.free / d.total) * 100}%` }} className={d.free / d.total < 0.1 ? "full" : ""} /></i>
+                <small>{size(d.free)} free of {size(d.total)}</small>
+              </>
+            )}
+          </span>
+        </button>
+      ))}
+    </div>
+  </div>
+);
+
+function RenameBox({ row, done }: { row: Row; done: (name: string | null) => void }) {
+  const over = useRef(false);
+  const finish = (name: string | null) => {
+    if (over.current) return; // Enter also takes the focus away
+    over.current = true;
+    done(name);
+  };
+  return (
+    <input
+      className="rename"
+      aria-label="New name"
+      autoFocus
+      defaultValue={row.name}
+      spellCheck={false}
+      onFocus={(e) => {
+        const dot = row.name.lastIndexOf(".");
+        e.target.setSelectionRange(0, !row.dir && dot > 0 ? dot : row.name.length);
+      }}
+      onMouseDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onBlur={(e) => leftFor(e) && finish(e.target.value)}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") finish(e.currentTarget.value);
+        if (e.key === "Escape") finish(null);
+      }}
+    />
+  );
+}
+
+type Actions = Record<"open" | "copy" | "cut" | "paste" | "recycle" | "rename" | "newFolder" | "refresh" | "windowsMenu" | "location" | "copyOver" | "moveOver" | "preview" | "versions" | "deleted", () => unknown>;
+
+function Menu({ at, other, close, act, many, openTab }: { other: string; at: { x: number; y: number; row: Row | null }; close: () => void; act: Actions; many: boolean; openTab: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const list = useMemo<([string, string, () => unknown] | null)[]>(() => {
+    if (!at.row) return [["Paste", "Ctrl+V", act.paste], null, ["New folder", "Ctrl+Shift+N", act.newFolder], ["Refresh", "F5", act.refresh], null, ["Deleted files…", "", act.deleted]];
+    return [
+      ...(many ? [] : [["Open", "Enter", act.open] as [string, string, () => unknown], ["Preview", "Space", act.preview] as [string, string, () => unknown]]),
+      ...(at.row.dir && !many ? [["Open in new tab", "Middle click", openTab] as [string, string, () => unknown]] : []),
+      ...(at.row.folder && !many ? [["Open file location", "", act.location] as [string, string, () => unknown]] : []),
+      ...(many ? [] : [null]),
+      ["Cut", "Ctrl+X", act.cut],
+      ["Copy", "Ctrl+C", act.copy],
+      ...(other ? ([[`Copy to ${other}`, "Other pane", act.copyOver], [`Move to ${other}`, "Other pane", act.moveOver]] as [string, string, () => unknown][]) : []),
+      ...(many ? [] : [["Rename", "F2", act.rename] as [string, string, () => unknown]]),
+      ["Move to Recycle Bin", "Delete", act.recycle],
+      ...(at.row.dir || many ? [] : [["Previous versions…", "", act.versions] as [string, string, () => unknown]]),
+      null,
+      ["More options…", "", act.windowsMenu],
+    ];
+    // made once, when the menu opens
+  }, []);
+  useLayoutEffect(() => {
+    const el = box.current!;
+    el.style.left = `${Math.max(4, Math.min(at.x, innerWidth - el.offsetWidth - 8))}px`;
+    el.style.top = `${Math.max(4, Math.min(at.y, innerHeight - el.offsetHeight - 8))}px`;
+    el.querySelector("button")?.focus();
+  }, [at]);
+  return (
+    <div className="veil" onMouseDown={close} onContextMenu={close}>
+      <div
+        className="menu"
+        role="menu"
+        ref={box}
+        onMouseDown={(e) => e.stopPropagation()}
+        onContextMenu={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+          e.preventDefault();
+          const all = [...box.current!.querySelectorAll("button")];
+          const i = all.indexOf(document.activeElement as HTMLButtonElement);
+          all[(i + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length].focus();
+        }}
+      >
+        {list.map((item, i) =>
+          item ? (
+            <button key={item[0]} role="menuitem" onClick={() => (close(), item[2]())}>
+              {item[0]}
+              <kbd>{item[1]}</kbd>
+            </button>
+          ) : (
+            <hr key={i} />
+          ),
+        )}
+      </div>
+    </div>
+  );
+}

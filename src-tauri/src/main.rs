@@ -1,0 +1,525 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use parking_lot::Mutex;
+use serde::Serialize;
+use tauri::http::{Request, Response, StatusCode};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use vynk_core::ask::Ask;
+use vynk_core::brain::Helper;
+use vynk_core::library::{Info, Library, Settings, Version};
+use vynk_core::ops::{self, OpError, Transfer, Ui};
+use vynk_core::places::{Drive, Place};
+use vynk_core::search::Scope;
+use vynk_core::session::{Finder, Resync, Rows, Session, Status};
+use vynk_core::undo::{History, Kind, Report};
+use vynk_core::view::ViewSpec;
+use vynk_core::{clipboard, paths, places, preview, shell};
+
+#[derive(Default)]
+struct Tabs(Mutex<HashMap<u32, Arc<Session>>>);
+
+type Res<T> = Result<T, String>;
+
+/// What the interface hears after a file operation.
+#[derive(Serialize)]
+struct Outcome {
+    /// False when the user cancelled.
+    done: bool,
+    /// How many items Ctrl+Z would take back.
+    undoable: usize,
+    /// How many can't be taken back: they replaced a file or were deleted for good.
+    lost: usize,
+}
+
+/// Notes what was done, so that it can be undone; also what was done before a cancel or a failure.
+fn finish(history: &History, kind: Kind, (report, result): (Report, Result<(), OpError>)) -> Res<Outcome> {
+    let (undoable, lost) = (report.pairs.len(), report.lost);
+    history.add(kind, report.pairs);
+    match result {
+        Ok(()) => Ok(Outcome { done: true, undoable, lost }),
+        Err(OpError::Cancelled) => Ok(Outcome { done: false, undoable, lost }),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn kind_of(t: Transfer) -> Kind {
+    if t == Transfer::Move { Kind::Move } else { Kind::Copy }
+}
+
+impl Tabs {
+    fn get_or_new(&self, app: AppHandle, tab: u32) -> Arc<Session> {
+        let new = || {
+            Session::new(tab, Arc::new(move |s: Status| {
+                let _ = app.emit("status", s);
+            }))
+        };
+        self.0.lock().entry(tab).or_insert_with(new).clone()
+    }
+
+    fn get(&self, tab: u32) -> Res<Arc<Session>> {
+        self.0.lock().get(&tab).cloned().ok_or_else(|| "This tab is closed.".into())
+    }
+}
+
+fn chosen(s: &Session, ids: &[u32]) -> Res<Vec<PathBuf>> {
+    s.paths(ids).ok_or_else(|| "The folder has changed since you selected these items. Select them again.".into())
+}
+
+fn open_dir(s: &Session) -> Res<PathBuf> {
+    s.folder().ok_or_else(|| "These are search results. Open a folder to put something in it.".into())
+}
+
+fn hwnd(w: &WebviewWindow) -> Res<isize> {
+    w.hwnd().map(|h| h.0 as isize).map_err(|e| e.to_string())
+}
+
+/// Disk work runs off the window's thread and off the async threads.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Res<T> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|_| "The operation stopped unexpectedly.".to_string())
+}
+
+#[tauri::command]
+async fn open_folder(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, path: String, spec: ViewSpec) -> Res<Status> {
+    let path = paths::parse(&path).ok_or("Type a full path, such as C:\\Users.")?;
+    let session = tabs.get_or_new(app, tab);
+    blocking(move || {
+        session.open(&path, spec);
+        session.status()
+    })
+    .await
+}
+
+/// Looks for `text` in the folder `base` and everything in it, or on the whole PC when `base` is empty.
+#[tauri::command]
+async fn search(app: AppHandle, tabs: State<'_, Tabs>, library: State<'_, Shelf>, tab: u32, label: String, base: String, text: String, spec: ViewSpec) -> Res<Status> {
+    let query = Ask::new(&text).ok_or("Type something to look for.")?;
+    let folder = if base.is_empty() { None } else { Some(paths::parse(&base).ok_or("This folder can't be searched.")?) };
+    let session = tabs.get_or_new(app, tab);
+    let library = library.0.clone();
+    blocking(move || {
+        let mut more: Vec<Finder> = Vec::new();
+        if let Ok(l) = library {
+            for find in [Library::by_words, Library::by_meaning] {
+                let (l, q, f) = (l.clone(), query.clone(), folder.clone());
+                more.push(Box::new(move || find(&l, &q, f.as_deref())));
+            }
+        }
+        let scope = match folder {
+            Some(f) => Scope::folder(f),
+            None if query.broad() => Scope::places(),
+            None => Scope::this_pc(),
+        };
+        session.search(label, &scope, &query, spec, more);
+        session.status()
+    })
+    .await
+}
+
+/// Ends a search or a slow folder when the tab goes Home.
+#[tauri::command]
+async fn stop(tabs: State<'_, Tabs>, tab: u32) -> Res<()> {
+    match tabs.get(tab) {
+        Ok(s) => blocking(move || s.close()).await,
+        Err(_) => Ok(()), // nothing was opened in it yet
+    }
+}
+
+#[tauri::command]
+async fn resolve(base: String, text: String) -> Res<Option<PathBuf>> {
+    blocking(move || paths::resolve(&base, &text)).await
+}
+
+#[tauri::command]
+async fn close_tab(tabs: State<'_, Tabs>, tab: u32) -> Res<()> {
+    let session = tabs.0.lock().remove(&tab);
+    if let Some(s) = session {
+        blocking(move || s.close()).await?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn refresh(tabs: State<'_, Tabs>, tab: u32) -> Res<()> {
+    let s = tabs.get(tab)?;
+    blocking(move || s.refresh()).await
+}
+
+#[tauri::command]
+async fn set_view(tabs: State<'_, Tabs>, tab: u32, spec: ViewSpec) -> Res<()> {
+    let s = tabs.get(tab)?;
+    blocking(move || s.set_spec(spec)).await
+}
+
+#[tauri::command]
+async fn rows(tabs: State<'_, Tabs>, tab: u32, start: usize, end: usize) -> Res<Rows> {
+    Ok(tabs.get(tab)?.rows(start, end))
+}
+
+#[tauri::command]
+async fn range(tabs: State<'_, Tabs>, tab: u32, a: usize, b: usize) -> Res<Vec<u32>> {
+    Ok(tabs.get(tab)?.range(a, b))
+}
+
+#[tauri::command]
+async fn resync(tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, focus: Option<u32>) -> Res<Resync> {
+    Ok(tabs.get(tab)?.resync(ids, focus))
+}
+
+#[tauri::command]
+async fn locate(tabs: State<'_, Tabs>, tab: u32, name: String) -> Res<Option<(usize, u32)>> {
+    Ok(tabs.get(tab)?.locate(&name))
+}
+
+#[tauri::command]
+async fn find_prefix(tabs: State<'_, Tabs>, tab: u32, text: String, from: usize) -> Res<Option<(usize, u32)>> {
+    Ok(tabs.get(tab)?.find_prefix(&text, from))
+}
+
+#[derive(Serialize)]
+struct Home {
+    places: Vec<Place>,
+    drives: Vec<Drive>,
+}
+
+#[tauri::command]
+async fn home() -> Res<Home> {
+    blocking(|| Home { places: places::places(), drives: places::drives() }).await
+}
+
+#[tauri::command]
+async fn open_file(tabs: State<'_, Tabs>, tab: u32, id: u32) -> Res<()> {
+    let path = chosen(&*tabs.get(tab)?, &[id])?.remove(0);
+    blocking(move || shell::open(path)).await?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn new_folder(app: AppHandle, tabs: State<'_, Tabs>, tab: u32) -> Res<String> {
+    let s = tabs.get(tab)?;
+    let dir = open_dir(&s)?;
+    blocking(move || {
+        let name = ops::new_folder(&dir).map_err(|e| e.to_string())?;
+        let made = dir.join(&name);
+        app.state::<History>().add(Kind::NewFolder, vec![(made.clone(), made)]);
+        s.refresh();
+        Ok(name)
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn rename(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, id: u32, name: String) -> Res<Outcome> {
+    let (s, ui) = (tabs.get(tab)?, Ui::Window(hwnd(&window)?));
+    let path = chosen(&s, &[id])?.remove(0);
+    blocking(move || {
+        let r = finish(&app.state::<History>(), Kind::Rename, ops::rename(&path, &name, ui));
+        if r.as_ref().is_ok_and(|o| o.undoable > 0) {
+            s.renamed(id, &name);
+        }
+        s.refresh();
+        r
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn recycle(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>) -> Res<Outcome> {
+    let (s, ui) = (tabs.get(tab)?, Ui::Window(hwnd(&window)?));
+    let items = chosen(&s, &ids)?;
+    blocking(move || {
+        let r = finish(&app.state::<History>(), Kind::Recycle, ops::recycle(&items, ui));
+        s.refresh();
+        r
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn copy(window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, kind: Transfer) -> Res<()> {
+    let (items, owner) = (chosen(&*tabs.get(tab)?, &ids)?, hwnd(&window)?);
+    blocking(move || clipboard::set_files(kind, &items, owner)).await?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn paste(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32) -> Res<Outcome> {
+    let (s, owner) = (tabs.get(tab)?, hwnd(&window)?);
+    let dest = open_dir(&s)?;
+    blocking(move || {
+        let Some((kind, items)) = clipboard::files(owner).map_err(|e| e.to_string())? else {
+            return Err("There are no files on the clipboard.".into());
+        };
+        let r = finish(&app.state::<History>(), kind_of(kind), ops::transfer(kind, &items, &dest, Ui::Window(owner)));
+        if kind == Transfer::Move && r.as_ref().is_ok_and(|o| o.done) {
+            let _ = clipboard::clear(owner);
+        }
+        s.refresh();
+        r
+    })
+    .await?
+}
+
+/// Files dropped on the window. `folder` is the folder row under the pointer, if any. From another program a drop copies
+/// (Shift moves); from this window it moves (Ctrl copies).
+#[tauri::command]
+async fn drop_files(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, files: Vec<PathBuf>, folder: Option<u32>, internal: bool) -> Res<Outcome> {
+    let (ctrl, shift) = shell::modifiers();
+    let kind = if shift || (internal && !ctrl) { Transfer::Move } else { Transfer::Copy };
+    let (s, ui) = (tabs.get(tab)?, Ui::Window(hwnd(&window)?));
+    let dest = match folder {
+        Some(id) => chosen(&s, &[id])?.remove(0),
+        None => open_dir(&s)?,
+    };
+    blocking(move || {
+        let r = finish(&app.state::<History>(), kind_of(kind), ops::transfer(kind, &files, &dest, ui));
+        s.refresh();
+        r
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn windows_menu(window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>) -> Res<()> {
+    let (items, owner) = (chosen(&*tabs.get(tab)?, &ids)?, hwnd(&window)?);
+    blocking(move || shell::show_menu(items, owner)).await?.map_err(|e| e.to_string())
+}
+
+/// Resolves when the drag has ended.
+#[tauri::command]
+async fn drag_out(window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>) -> Res<()> {
+    let (items, owner) = (chosen(&*tabs.get(tab)?, &ids)?, hwnd(&window)?);
+    blocking(move || shell::drag(&items, owner)).await?.map_err(|e| e.to_string())
+}
+
+/// The library, or why it could not be opened. Everything else works without it.
+struct Shelf(Res<Arc<Library>>);
+
+/// How a search was understood; empty when it is plain words.
+#[tauri::command]
+fn explain(text: String) -> String {
+    Ask::new(&text).map(|a| a.explain()).unwrap_or_default()
+}
+
+#[tauri::command]
+async fn library(shelf: State<'_, Shelf>) -> Res<Info> {
+    let l = shelf.0.clone()?;
+    blocking(move || l.info()).await
+}
+
+#[tauri::command]
+async fn set_library(shelf: State<'_, Shelf>, settings: Settings) -> Res<Info> {
+    let l = shelf.0.clone()?;
+    blocking(move || l.set(settings).map(|()| l.info())).await?
+}
+
+#[tauri::command]
+async fn forget_versions(shelf: State<'_, Shelf>) -> Res<Info> {
+    let l = shelf.0.clone()?;
+    blocking(move || l.forget_versions().map(|()| l.info())).await?
+}
+
+/// Earlier versions of a file, or without one, the files that are gone from the open folder.
+#[tauri::command]
+async fn versions(shelf: State<'_, Shelf>, tabs: State<'_, Tabs>, tab: u32, id: Option<u32>) -> Res<Vec<Version>> {
+    let (l, s) = (shelf.0.clone()?, tabs.get(tab)?);
+    match id {
+        Some(id) => {
+            let path = chosen(&s, &[id])?.remove(0);
+            blocking(move || l.versions(&path)).await
+        }
+        None => {
+            let dir = open_dir(&s)?;
+            blocking(move || l.deleted(&dir)).await
+        }
+    }
+}
+
+/// Puts an earlier version beside the file. Returns its folder and name.
+#[tauri::command]
+async fn bring_back(shelf: State<'_, Shelf>, tabs: State<'_, Tabs>, tab: u32, version: i64) -> Res<String> {
+    let (l, s) = (shelf.0.clone()?, tabs.get(tab)?);
+    blocking(move || {
+        let path = l.bring_back(version)?;
+        s.refresh();
+        Ok(path.file_name().unwrap_or_default().to_string_lossy().into_owned())
+    })
+    .await?
+}
+
+/// Copies or moves items to the folder open in another pane.
+#[tauri::command]
+async fn send_to(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, to: u32, kind: Transfer) -> Res<Outcome> {
+    let (s, other, ui) = (tabs.get(tab)?, tabs.get(to)?, Ui::Window(hwnd(&window)?));
+    let (items, dest) = (chosen(&s, &ids)?, open_dir(&other)?);
+    blocking(move || {
+        let r = finish(&app.state::<History>(), kind_of(kind), ops::transfer(kind, &items, &dest, ui));
+        s.refresh();
+        other.refresh();
+        r
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn undo(app: AppHandle, window: WebviewWindow) -> Res<String> {
+    let ui = Ui::Window(hwnd(&window)?);
+    blocking(move || {
+        let r = app.state::<History>().undo(ui);
+        let all: Vec<Arc<Session>> = app.state::<Tabs>().0.lock().values().cloned().collect();
+        all.iter().for_each(|s| s.refresh());
+        match r {
+            Err(OpError::Cancelled) => Ok("Cancelled.".into()),
+            r => r.map_err(|e| e.to_string()),
+        }
+    })
+    .await?
+}
+
+#[derive(Serialize)]
+struct Text {
+    text: String,
+    more: bool,
+}
+
+/// The start of a file as text, or nothing when it is not text.
+#[tauri::command]
+async fn preview_text(tabs: State<'_, Tabs>, tab: u32, id: u32) -> Res<Option<Text>> {
+    let path = chosen(&*tabs.get(tab)?, &[id])?.remove(0);
+    let read = blocking(move || preview::text(&path, 256 << 10)).await?.map_err(|e| e.to_string())?;
+    Ok(read.map(|(text, more)| Text { text, more }))
+}
+
+/// Few pictures at a time: a folder of photos must not take the whole computer.
+struct Gate(Mutex<usize>, parking_lot::Condvar);
+static PICTURES: Gate = Gate(Mutex::new(4), parking_lot::Condvar::new());
+impl Gate {
+    fn pass<T>(&self, f: impl FnOnce() -> T) -> T {
+        let mut free = self.0.lock();
+        while *free == 0 {
+            self.1.wait(&mut free);
+        }
+        *free -= 1;
+        drop(free);
+        let r = f();
+        *self.0.lock() += 1;
+        self.1.notify_one();
+        r
+    }
+}
+
+/// How the interface may show a file itself. Anything else, web pages above all, is never handed over to be run.
+fn media_type(path: &std::path::Path) -> Option<&'static str> {
+    Some(match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" | "jfif" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "svg" => "image/svg+xml",
+        "mp4" | "m4v" | "mov" => "video/mp4",
+        "webm" | "mkv" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "ogg" | "opus" => "audio/ogg",
+        "pdf" => "application/pdf",
+        _ => return None,
+    })
+}
+
+const PART: u64 = 4 << 20;
+const WHOLE: u64 = 300 << 20;
+
+/// `thumb/<tab>/<id>/<size>`, `icon/<tab>/<id>/<size>` or `file/<tab>/<id>`: only items on show in an open tab can be asked for.
+fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Option<Response<Vec<u8>>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut parts = request.uri().path().trim_start_matches('/').split('/');
+    let what = parts.next()?;
+    let mut number = || parts.next()?.parse::<u32>().ok();
+    let (tab, id) = (number()?, number()?);
+    let path = app.state::<Tabs>().get(tab).ok()?.paths(&[id])?.remove(0);
+    // the address changes with the file's date, so an answer stays right
+    let answer = Response::builder().header("Cache-Control", "private, max-age=3600").header("X-Content-Type-Options", "nosniff");
+    if what != "file" {
+        let size = number()?.clamp(16, 1600) as i32;
+        let png = PICTURES.pass(|| preview::picture(&path, size, what == "icon")).ok()?;
+        return answer.header("Content-Type", "image/png").body(png).ok();
+    }
+    let answer = answer.header("Content-Type", media_type(&path)?).header("Accept-Ranges", "bytes");
+    let mut file = std::fs::File::open(paths::verbatim(&path)).ok()?;
+    let len = file.metadata().ok()?.len();
+    let range = request.headers().get("range").and_then(|r| r.to_str().ok()).and_then(|r| {
+        let (a, b) = r.strip_prefix("bytes=")?.split_once('-')?;
+        Some((a.parse::<u64>().ok()?, b.parse::<u64>().ok()))
+    });
+    let mut out = Vec::new();
+    match range {
+        Some((a, _)) if a >= len => answer.status(StatusCode::RANGE_NOT_SATISFIABLE).header("Content-Range", format!("bytes */{len}")).body(out).ok(),
+        Some((a, b)) => {
+            let end = b.unwrap_or(u64::MAX).min(a + PART - 1).min(len - 1);
+            file.seek(SeekFrom::Start(a)).ok()?;
+            file.take((end + 1).saturating_sub(a)).read_to_end(&mut out).ok()?;
+            answer.status(StatusCode::PARTIAL_CONTENT).header("Content-Range", format!("bytes {a}-{end}/{len}")).body(out).ok()
+        }
+        None if len > WHOLE => None,
+        None => {
+            file.read_to_end(&mut out).ok()?;
+            answer.body(out).ok()
+        }
+    }
+}
+
+fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|a| a == "--helper") {
+        return vynk_core::brain::serve(&PathBuf::from(args.next().unwrap_or_default()));
+    }
+    tauri::Builder::default()
+        .setup(|app| {
+            let dir = match places::practice() {
+                Some(p) => Ok(p.join("data")),
+                None => app.path().app_local_data_dir().map(|d| d.join("library")).map_err(|e| e.to_string()),
+            };
+            let library = dir.and_then(|dir| {
+                let model = dir.join("model");
+                let roots = places::places().into_iter().map(|p| p.path).collect();
+                Library::start(dir, roots, Box::new(move |background| Box::new(Helper::new(model.clone(), background))))
+            });
+            app.manage(Shelf(library));
+            // Now and then the event loop goes to sleep after its window has closed, or never hears that it did when that was
+            // during the start, and the program stays behind unseen. So the window itself is watched.
+            let window = app.get_webview_window("main").and_then(|w| hwnd(&w).ok());
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                while window.is_some_and(shell::window_exists) {
+                    std::thread::sleep(Duration::from_millis(400));
+                }
+                handle.exit(0);
+                std::thread::sleep(Duration::from_secs(2));
+                std::process::exit(0);
+            });
+            Ok(())
+        })
+        .manage(Tabs::default())
+        .manage(History::default())
+        .register_asynchronous_uri_scheme_protocol("vynk", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let none = || Response::builder().status(StatusCode::NOT_FOUND).body(Vec::new()).unwrap_or_default();
+                responder.respond(serve(&app, &request).unwrap_or_else(none));
+            });
+        })
+        .invoke_handler(tauri::generate_handler![
+            open_folder, search, stop, resolve, close_tab, refresh, set_view, rows, range, resync, locate, find_prefix, home, open_file, new_folder, rename, recycle, copy, paste,
+            drop_files, windows_menu, drag_out, send_to, undo, preview_text, explain, library, set_library,
+            forget_versions, versions, bring_back
+        ])
+        .run(tauri::generate_context!())
+        .expect("VynK Files could not start");
+}

@@ -1,0 +1,60 @@
+import { useEffect, useRef, useState } from "react";
+import type { Say } from "./App";
+import { api, type Library } from "./api";
+import { count, size } from "./format";
+
+const doing = { "": "", looking: "Looking through your folders…", reading: "Reading files", learning: "Learning what files are about" };
+
+export default function Settings({ close, say }: { close: () => void; say: Say }) {
+  const [lib, setLib] = useState<Library | null>(null);
+  const [asking, setAsking] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.focus();
+    const load = () => api.library().then(setLib, say);
+    void load();
+    const timer = setInterval(load, 1000);
+    return () => clearInterval(timer);
+  }, [say]);
+  const set = (part: Partial<Library["settings"]>) => lib && api.setLibrary({ ...lib.settings, ...part }).then(setLib, say);
+  const on = lib?.settings;
+
+  return (
+    <div className="veil peek" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="dialog" role="dialog" aria-label="Settings" tabIndex={-1} ref={box} onKeyDown={(e) => e.key === "Escape" && close()}>
+        <h1>Settings</h1>
+        <p>Both features look after Desktop, Documents, Downloads, Pictures, Music and Videos. What they store stays on this PC.</p>
+        <label className="switch">
+          <b>Smart search</b>
+          <input type="checkbox" checked={!!on?.smart} disabled={!lib} onChange={(e) => void set({ smart: e.target.checked })} />
+          <p>Finds documents and pictures by the words in them, and by what they are about. The first time, it downloads a 23 MB language model. Turning it off deletes everything it has stored about your files.</p>
+          {on?.smart && <p>{count(lib!.files)} files can be searched.</p>}
+        </label>
+        <label className="switch">
+          <b>File history</b>
+          <input type="checkbox" checked={!!on?.history} disabled={!lib} onChange={(e) => void set({ history: e.target.checked })} />
+          <p>Keeps earlier versions of your documents while VynK Files is open, up to 50 of each file and 5 GB in all. To get one back, right-click a file and choose Previous versions. It is no backup: it won't survive a broken drive.</p>
+        </label>
+        {lib && lib.versions > 0 && (
+          <p>
+            {count(lib.versions)} versions take up {size(lib.stored)}.{" "}
+            {asking ? (
+              <>
+                Delete them all? This can't be undone.{" "}
+                <button className="link bad" onClick={() => void api.forgetVersions().then(setLib, say).finally(() => setAsking(false))}>Delete all versions</button>{" "}
+                <button className="link" onClick={() => setAsking(false)}>Keep them</button>
+              </>
+            ) : (
+              <button className="link" onClick={() => setAsking(true)}>Delete them…</button>
+            )}
+          </p>
+        )}
+        {lib?.doing && <p role="status">{doing[lib.doing]}{lib.left > 0 && `: ${count(lib.left)} to go`}</p>}
+        {lib?.problem && <p className="bad">{lib.problem}</p>}
+        <div className="end">
+          <button className="plain" onClick={close}>Close</button>
+        </div>
+      </div>
+    </div>
+  );
+}
