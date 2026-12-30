@@ -67,6 +67,13 @@ fn copy(from: &mut impl Read, to: &mut impl Write, done: &mut u64, total: u64, p
     }
 }
 
+/// Writes a new file into a folder, under the first free name.
+pub fn save_new(dir: &Path, stem: &str, dot: &str, content: &[u8]) -> Res<PathBuf> {
+    let (path, mut f) = unique(dir, stem, dot, create_new)?;
+    f.write_all(content).map_err(|e| no("The file couldn't be written", e))?;
+    Ok(path)
+}
+
 /// Packs `items` into a new zip file beside the first of them. Returns its path.
 pub fn pack(items: &[PathBuf], progress: Progress) -> Res<PathBuf> {
     let Some(first) = items.first() else { return Err(ZipError::Refused("Nothing is selected.".into())) };

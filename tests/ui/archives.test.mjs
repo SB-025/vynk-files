@@ -41,7 +41,13 @@ run("archives", 9356, (h) => {
   await open(`${home}/Desktop`);
   await p.locator(".browser:visible").first().locator('.row[data-name="notes"]').click();
   await menu("notes", "Copy to Desktop");
-  ok("copies out of it", await until(() => fs.existsSync(`${home}/Desktop/notes/plan.txt`)) && fs.readFileSync(`${home}/Desktop/notes/plan.txt`, "utf8") === "the plan is to swim", await toast());
+  ok("copies out of it", await until(() => {
+    try {
+      return fs.readFileSync(`${home}/Desktop/notes/plan.txt`, "utf8") === "the plan is to swim";
+    } catch {
+      return false; // not there yet, or still being written
+    }
+  }), await toast());
   await p.keyboard.press("Control+Backslash");
   await until(async () => (await p.locator(".browser:visible").count()) === 1);
 

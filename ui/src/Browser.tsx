@@ -1,14 +1,16 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Columns2, Eye, EyeOff, FolderPlus, LayoutGrid, List, RotateCw, Search, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, Columns2, GitCompareArrows, Info, Eye, EyeOff, FolderPlus, LayoutGrid, List, RotateCw, Search, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Say, Tool, Work } from "./App";
-import { api, type HomeInfo, type Outcome, type Row, type SortKey, type Status, type ViewSpec } from "./api";
+import { api, type Difference, type HomeInfo, type Outcome, type Row, type SortKey, type Status, type ViewSpec } from "./api";
 import { count, crumbs, ext, isArchive, items, join, parent, parseSearch, searchPath, size, title, when } from "./format";
 import Home from "./Home";
 import Rename from "./Rename";
+import Details from "./Details";
 import Password from "./Password";
+import Popup, { type Item } from "./Popup";
 import Preview, { Thumb } from "./Preview";
 import SmartNotice from "./SmartNotice";
 import Versions from "./Versions";
@@ -50,6 +52,9 @@ type Props = {
   openTab: (path?: string) => void;
   focusPane: () => void;
   split: () => void;
+  /** Whether the two panes are being compared. */
+  comparing: boolean;
+  compare: () => void;
   say: Say;
   isSaved: boolean;
   saveSearch: (name: string) => void;
@@ -60,7 +65,7 @@ type Props = {
   work: Work;
 };
 
-export default function Browser({ tab, visible, active, other, path, canBack, canForward, home, go, openTab, focusPane, split, say, isSaved, saveSearch, openSettings, favourites, toggleFavourite, openTool, work }: Props) {
+export default function Browser({ tab, visible, active, other, path, canBack, canForward, home, go, openTab, focusPane, split, comparing, compare, say, isSaved, saveSearch, openSettings, favourites, toggleFavourite, openTool, work }: Props) {
   const [status, setStatus] = useState<Status>(EMPTY);
   const search = useMemo(() => parseSearch(path), [path]);
   /** What is in the search box. In a folder it filters at once; Enter looks in subfolders too. */
@@ -79,6 +84,9 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
   const [understood, setUnderstood] = useState("");
   const [tiles, setTiles] = useState(() => localStorage.getItem("tiles") === "1");
   const [width, setWidth] = useState(800);
+  const [aside, setAside] = useState(() => localStorage.getItem("details") === "1");
+  const [marks, setMarks] = useState<Map<number, Difference>>(new Map());
+  const [otherVersion, setOtherVersion] = useState(0);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   // Kept in a ref, not in state: the next key or click must see it at once, before React has drawn anything.
   const selection = useRef<Selection>(NONE);
@@ -108,6 +116,21 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     const off = listen<Status>("status", (e) => e.payload.tab === tab && accept(e.payload));
     return () => void off.then((f) => f());
   }, [tab, accept]);
+
+  // ---------------------------------------------------------------- comparing with the other pane
+  const otherId = comparing && path && !parseSearch(path) && other?.path && !parseSearch(other.path) ? other.id : null;
+  useEffect(() => {
+    if (otherId === null) return;
+    const off = listen<Status>("status", (e) => e.payload.tab === otherId && !e.payload.loading && setOtherVersion(e.payload.version));
+    return () => void off.then((f) => f());
+  }, [otherId]);
+  useEffect(() => {
+    if (otherId === null) return setMarks(new Map());
+    let gone = false;
+    api.compare(tab, otherId).then((m) => gone || setMarks(new Map(m)), () => {});
+    return () => void (gone = true);
+  }, [tab, otherId, status.version, otherVersion, other?.path]);
+  const differ = (how: Difference) => [...marks].filter((m) => m[1] === how).map((m) => m[0]);
 
   // ---------------------------------------------------------------- opening a folder
   useEffect(() => {
@@ -313,6 +336,12 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     copy: () => chosen().length && attempt(async () => (await fetched(chosen())) && api.copy(tab, chosen(), "copy")),
     cut: () => chosen().length && attempt(() => api.copy(tab, chosen(), "move")),
     paste: () => operate(() => api.paste(tab)),
+    duplicate: () => !search && chosen().length && operate(() => api.duplicate(tab, chosen()), "Copied #."),
+    tag: (colour: string | null) =>
+      chosen().length && attempt(async () => {
+        await api.setTag(tab, chosen(), colour);
+        if (search?.text.startsWith("tag:")) await act.refresh();
+      }),
     recycle: () => chosen().length && operate(() => api.recycle(tab, chosen()), "Moved # to the Recycle Bin."),
     copyOver: () => other && chosen().length && operate(async () => ((await fetched(chosen())) ? api.sendTo(tab, chosen(), other.id, "copy") : { done: false, undoable: 0, lost: 0 }), `Copied # to ${title(other.path)}.`),
     moveOver: () => other && chosen().length && operate(() => api.sendTo(tab, chosen(), other.id, "move"), `Moved # to ${title(other.path)}.`),
@@ -352,6 +381,10 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       }),
     refresh: () => attempt(async () => (search ? accept(await api.search(tab, path, search.base, search.text, now.current.spec)) : api.refresh(tab))),
     windowsMenu: () => chosen().length && attempt(() => api.windowsMenu(tab, chosen())),
+  };
+  const showAside = () => {
+    localStorage.setItem("details", aside ? "0" : "1");
+    setAside(!aside);
   };
   /** A path or a folder's name opens it. Anything else is looked for here and in subfolders, or on the whole PC from Home. */
   const submitAddress = (text: string) =>
@@ -401,6 +434,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     if (k === "F5") return does(act.refresh);
     if (e.altKey && k === "ArrowLeft") return does(() => go(tab, -1));
     if (e.altKey && k === "ArrowRight") return does(() => go(tab, 1));
+    if (e.altKey && !ctrl && low === "p") return does(showAside);
     if (e.altKey && k === "ArrowUp") return does(() => path && go(tab, parent(path)));
     // on Home, typing starts a search
     if (!path && !typing && !e.ctrlKey && !e.altKey && !e.metaKey && k.length === 1 && k !== " ") return filterBox.current?.focus();
@@ -412,6 +446,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
       if (low === "c") return queue(() => void act.copy());
       if (low === "x") return queue(() => void act.cut());
       if (low === "v") return does(act.paste);
+      if (low === "d") return queue(() => void act.duplicate());
     }
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     // a focused button keeps Enter and Space for itself
@@ -430,7 +465,7 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
     if (k === "End") return to(() => now.current.status.count - 1);
     if (k === "Enter") return queue(() => void act.open());
     if (k === "Backspace") return does(() => go(tab, parent(path)));
-    if (k === "F2") return queue(() => void act.rename());
+    if (k === "F2" && !e.shiftKey) return queue(() => void act.rename());
     if (k === "Delete" && !e.shiftKey) return queue(() => void act.recycle());
     if (k === "Escape") return does(() => setSel((s) => ({ ...s, ids: new Set() })));
     if (k.length === 1 && k !== " ") {
@@ -598,8 +633,10 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
             >
               {tiles ? <List size={17} /> : <LayoutGrid size={17} />}
             </button>
+            <button className="icon" aria-label="Details" aria-pressed={aside} title={aside ? "Hide details (Alt+P)" : "Show details (Alt+P)"} onClick={showAside}><Info size={17} /></button>
           </>
         )}
+        {other && <button className="icon" aria-label="Compare the panes" aria-pressed={comparing} title={comparing ? "Stop comparing (Shift+F2)" : "Compare the two folders (Shift+F2)"} onClick={compare}><GitCompareArrows size={17} /></button>}
         <button className="icon" aria-label="Two panes" aria-pressed={!!other} title={other ? "Close the other pane (Ctrl+\\)" : "Two panes side by side (Ctrl+\\)"} onClick={split}><Columns2 size={17} /></button>
       </div>
 
@@ -626,6 +663,18 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
             </div>
           )}
           {search && <SmartNotice visible={visible} say={say} finished={act.refresh} />}
+          {otherId !== null && (
+            <div className="deeper" title="Files are compared by name, size and date. For folders only the name counts.">
+              <span>
+                {differ("only").length + differ("newer").length + differ("older").length + differ("differs").length === 0
+                  ? `Everything here is in ${title(other!.path)} too.`
+                  : ([["only", "only here"], ["newer", "newer here"], ["older", "older here"], ["differs", "different"]] as const).filter(([k]) => differ(k).length).map(([k, words]) => `${count(differ(k).length)} ${words}`).join(", ") + "."}
+              </span>
+              {differ("only").length + differ("newer").length > 0 && <button onClick={() => (setSel((s) => ({ ...s, ids: new Set([...differ("only"), ...differ("newer")]) })), scroller.current?.focus())}>Select what {title(other!.path)} lacks</button>}
+            </div>
+          )}
+          <div className="beside">
+          <div className="listing">
           <div className={search ? "cols found head" : "cols head"}>
             {headers.map(([key, name]) => search && key === "type" ? <span key={key} className="type">Location</span> : (
               <button key={key} className={key} onClick={() => changeView({ sort: key, desc: spec.sort === key ? !spec.desc : key === "modified" || key === "size" })}>
@@ -668,6 +717,8 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
                         <span className="name">
                           <Thumb plain={!!packed} tab={tab} row={row} px={tiles ? 88 : 20} />
                           {renaming === row.id ? <RenameBox row={row} done={(n) => finishRename(row, n)} /> : <span>{row.name}</span>}
+                          {row.tag && <i className={`dot t-${row.tag}`} title={`Tagged ${row.tag}`} />}
+                          {marks.has(row.id) && marks.get(row.id) !== "same" && <em className={`mark m-${marks.get(row.id)}`}>{{ only: "only here", newer: "newer", older: "older", differs: "different", same: "" }[marks.get(row.id)!]}</em>}
                           {row.note && !tiles && renaming !== row.id && <small>{row.note}</small>}
                         </span>
                         <span className="modified">{when(row.modified)}</span>
@@ -702,6 +753,9 @@ export default function Browser({ tab, visible, active, other, path, canBack, ca
                 )}
               </div>
             )}
+          </div>
+          </div>
+          {aside && <Details tab={tab} row={peeked} ids={[...sel.ids]} packed={!!packed} />}
           </div>
           <footer>
             <span>{search ? `${onScreen.loading ? "Searching… " : ""}${count(total)}${onScreen.limited ? "+" : ""} found` : onScreen.loading ? `Reading… ${count(onScreen.count)}` : items(total)}</span>
@@ -812,11 +866,10 @@ function RenameBox({ row, done }: { row: Row; done: (name: string | null) => voi
   );
 }
 
-type Actions = Record<"open" | "copy" | "cut" | "paste" | "recycle" | "rename" | "newFolder" | "refresh" | "windowsMenu" | "location" | "copyOver" | "moveOver" | "preview" | "versions" | "deleted" | "favourite" | "space" | "duplicates" | "zip" | "unzip", () => unknown>;
+type Actions = Record<"open" | "copy" | "cut" | "paste" | "recycle" | "rename" | "newFolder" | "refresh" | "windowsMenu" | "location" | "copyOver" | "moveOver" | "preview" | "versions" | "deleted" | "favourite" | "space" | "duplicates" | "zip" | "unzip" | "duplicate", () => unknown> & { tag: (colour: string | null) => unknown };
 
 function Menu({ at, packed, starred, searching, other, close, act, many, openTab }: { packed: boolean; starred: boolean; searching: boolean; other: string; at: { x: number; y: number; row: Row | null }; close: () => void; act: Actions; many: boolean; openTab: () => void }) {
-  const box = useRef<HTMLDivElement>(null);
-  const list = useMemo<([string, string, () => unknown] | null)[]>(() => {
+  const list = useMemo<Item[]>(() => {
     const star: [string, string, () => unknown] = [starred ? "Remove from favourites" : "Add to favourites", "", act.favourite];
     if (!at.row && searching) return [["Refresh", "F5", act.refresh]];
     if (packed && at.row)
@@ -847,6 +900,7 @@ function Menu({ at, packed, starred, searching, other, close, act, many, openTab
       ...(many ? [] : [null]),
       ["Cut", "Ctrl+X", act.cut],
       ["Copy", "Ctrl+C", act.copy],
+      ...(searching ? [] : [["Make a copy here", "Ctrl+D", act.duplicate] as [string, string, () => unknown]]),
       ...(other ? ([[`Copy to ${other}`, "Other pane", act.copyOver], [`Move to ${other}`, "Other pane", act.moveOver]] as [string, string, () => unknown][]) : []),
       [many ? "Rename these…" : "Rename", "F2", act.rename],
       ["Move to Recycle Bin", "Delete", act.recycle],
@@ -859,39 +913,5 @@ function Menu({ at, packed, starred, searching, other, close, act, many, openTab
     ];
     // made once, when the menu opens
   }, []);
-  useLayoutEffect(() => {
-    const el = box.current!;
-    el.style.left = `${Math.max(4, Math.min(at.x, innerWidth - el.offsetWidth - 8))}px`;
-    el.style.top = `${Math.max(4, Math.min(at.y, innerHeight - el.offsetHeight - 8))}px`;
-    el.querySelector("button")?.focus();
-  }, [at]);
-  return (
-    <div className="veil over" onMouseDown={close} onContextMenu={close}>
-      <div
-        className="menu"
-        role="menu"
-        ref={box}
-        onMouseDown={(e) => e.stopPropagation()}
-        onContextMenu={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-          e.preventDefault();
-          const all = [...box.current!.querySelectorAll("button")];
-          const i = all.indexOf(document.activeElement as HTMLButtonElement);
-          all[(i + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length].focus();
-        }}
-      >
-        {list.map((item, i) =>
-          item ? (
-            <button key={item[0]} role="menuitem" onClick={() => (close(), item[2]())}>
-              {item[0]}
-              <kbd>{item[1]}</kbd>
-            </button>
-          ) : (
-            <hr key={i} />
-          ),
-        )}
-      </div>
-    </div>
-  );
+  return <Popup at={at} list={list} close={close} dots={at.row && !packed ? act.tag : undefined} />;
 }

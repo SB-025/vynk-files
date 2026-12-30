@@ -57,6 +57,7 @@ export function parent(path: string): string {
 
 export function title(path: string): string {
   const search = parseSearch(path);
+  if (search?.text.startsWith("tag:")) return `${search.text[4].toUpperCase()}${search.text.slice(5)} tag`;
   return search ? `Search: ${search.text}` : path ? crumbs(path).at(-1)!.name : "Home";
 }
 export const join = (dir: string, name: string) => (dir.endsWith("\\") ? dir + name : `${dir}\\${name}`);

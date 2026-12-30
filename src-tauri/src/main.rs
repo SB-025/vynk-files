@@ -25,7 +25,9 @@ use vynk_core::session::{Finder, Resync, Rows, Session, Status};
 use vynk_core::undo::{History, Kind, Report};
 use vynk_core::view::ViewSpec;
 use vynk_core::renames::{self, Plan, Rule};
-use vynk_core::{packed, clipboard, paths, places, preview, shell};
+use vynk_core::details::Details;
+use vynk_core::disk::Block;
+use vynk_core::{details, packed, tags, clipboard, paths, places, preview, shell};
 
 #[derive(Default)]
 struct Tabs(Mutex<HashMap<u32, Arc<Session>>>);
@@ -130,12 +132,19 @@ async fn open_folder(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, path: Stri
 #[tauri::command]
 async fn search(app: AppHandle, tabs: State<'_, Tabs>, index: State<'_, Names>, library: State<'_, Shelf>, tab: u32, label: String, base: String, text: String, spec: ViewSpec) -> Res<Status> {
     let query = Ask::new(&text).ok_or("Type something to look for.")?;
+    // "tag:red" is no search in names but a list of its own
+    let colour = text.strip_prefix("tag:").filter(|c| base.is_empty() && tags::COLOURS.contains(c)).map(str::to_string);
     let folder = if base.is_empty() { None } else { Some(paths::parse(&base).ok_or("This folder can't be searched.")?) };
     let session = tabs.get_or_new(app, tab);
     let library = library.0.clone();
     let index = index.0.clone();
     blocking(move || {
         let mut more: Vec<Finder> = Vec::new();
+        let nowhere = Scope { stages: Vec::new(), skip: Vec::new() };
+        if let Some(c) = colour {
+            session.search(label, &nowhere, None, &query, spec, vec![Box::new(move || tags::with(&c))]);
+            return session.status();
+        }
         if let Ok(l) = library {
             for find in [Library::by_words, Library::by_meaning] {
                 let (l, q, f) = (l.clone(), query.clone(), folder.clone());
@@ -452,7 +461,14 @@ async fn paste(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab
     blocking(move || {
         let _busy = Busy::new();
         let Some((kind, items)) = clipboard::files(owner).map_err(|e| e.to_string())? else {
-            return Err("There are no files on the clipboard.".into());
+            // a copied picture or text becomes a file
+            let Some((stem, dot, content)) = clipboard::content(owner).map_err(|e| e.to_string())? else {
+                return Err("There is nothing on the clipboard to paste here.".into());
+            };
+            let made = archive::save_new(&dest, stem, dot, &content).map_err(|e| e.to_string())?;
+            app.state::<History>().add(Kind::Made, vec![(made.clone(), made)]);
+            s.refresh();
+            return Ok(Outcome { done: true, undoable: 1, lost: 0 });
         };
         let r = finish(&app.state::<History>(), kind_of(kind), ops::transfer(kind, &items, &dest, Ui::Window(owner)));
         if kind == Transfer::Move && r.as_ref().is_ok_and(|o| o.done) {
@@ -460,6 +476,73 @@ async fn paste(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab
         }
         s.refresh();
         r
+    })
+    .await?
+}
+
+/// Makes a copy of each item beside it.
+#[tauri::command]
+async fn duplicate(app: AppHandle, window: WebviewWindow, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>) -> Res<Outcome> {
+    let (s, ui) = (tabs.get(tab)?, Ui::Window(hwnd(&window)?));
+    let (items, dir) = (chosen(&s, &ids)?, open_dir(&s)?);
+    blocking(move || {
+        let _busy = Busy::new();
+        let r = finish(&app.state::<History>(), Kind::Copy, ops::transfer(Transfer::Copy, &items, &dir, ui));
+        s.refresh();
+        r
+    })
+    .await?
+}
+
+/// Gives items a colour, or takes it away.
+#[tauri::command]
+async fn set_tag(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, colour: Option<String>) -> Res<()> {
+    let items = chosen(&*tabs.get(tab)?, &ids)?;
+    blocking(move || {
+        tags::set(&items, colour.as_deref())?;
+        let all: Vec<Arc<Session>> = app.state::<Tabs>().0.lock().values().cloned().collect();
+        all.iter().for_each(|s| s.redraw());
+        Ok(())
+    })
+    .await?
+}
+
+/// How the items of one pane differ from those of the other.
+#[tauri::command]
+async fn compare(tabs: State<'_, Tabs>, tab: u32, other: u32) -> Res<Vec<(u32, &'static str)>> {
+    let (s, o) = (tabs.get(tab)?, tabs.get(other)?);
+    blocking(move || s.compare(&o)).await
+}
+
+#[tauri::command]
+async fn read_details(tabs: State<'_, Tabs>, tab: u32, id: u32) -> Res<Details> {
+    let path = chosen(&*tabs.get(tab)?, &[id])?.remove(0);
+    blocking(move || details::details(&path)).await
+}
+
+#[derive(Serialize)]
+struct Total {
+    size: u64,
+    files: u64,
+}
+
+/// Adds up everything in the chosen items. Nothing when cancelled.
+#[tauri::command]
+async fn folder_size(app: AppHandle, tabs: State<'_, Tabs>, tab: u32, ids: Vec<u32>, id: u32) -> Res<Option<Total>> {
+    let items = chosen(&*tabs.get(tab)?, &ids)?;
+    job(app, id, move |step| {
+        let mut all = Total { size: 0, files: 0 };
+        for p in items {
+            let meta = std::fs::symlink_metadata(paths::verbatim(&p)).map_err(|e| e.to_string())?;
+            if meta.is_dir() {
+                let before = all.files;
+                let Some(v) = Space::read(&p, &|n| step(before + n, 0)).and_then(|s| s.view(0)) else { return Ok(None) };
+                (all.size, all.files) = (all.size + v.size, all.files + u64::from(v.files));
+            } else {
+                (all.size, all.files) = (all.size + meta.len(), all.files + 1);
+            }
+        }
+        Ok(Some(all))
     })
     .await?
 }
@@ -594,6 +677,11 @@ async fn read_space(app: AppHandle, path: String, id: u32) -> Res<Option<SpaceVi
 #[tauri::command]
 fn view_space(found: State<'_, Found>, node: u32) -> Option<SpaceView> {
     found.space.lock().as_ref()?.view(node)
+}
+
+#[tauri::command]
+async fn view_map(app: AppHandle, node: u32) -> Res<Option<Block>> {
+    blocking(move || app.state::<Found>().space.lock().as_ref()?.map(node)).await
 }
 
 /// What sorts of files fill a folder that was read.
@@ -848,6 +936,9 @@ fn main() {
                 Some(p) => Ok(p.join("data")),
                 None => app.path().app_local_data_dir().map(|d| d.join("library")).map_err(|e| e.to_string()),
             };
+            if let Ok(d) = &dir {
+                tags::start(d.join("tags.json"));
+            }
             let library = dir.and_then(|dir| {
                 let model = dir.join("model");
                 let roots = places::places().into_iter().map(|p| p.path).collect();
@@ -896,7 +987,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_folder, search, stop, resolve, close_tab, refresh, set_view, rows, range, resync, locate, find_prefix, home, open_file, new_folder, rename, recycle, copy, paste,
             drop_files, windows_menu, drag_out, send_to, undo, preview_text, explain, library, set_library,
-            forget_versions, versions, bring_back, cancel, zip, fetch, unlock, read_space, view_space, view_types, recent, open_recent, quick, plan_names, rename_all, find_twins, recycle_twins, drop_found, quit
+            forget_versions, versions, bring_back, cancel, zip, duplicate, set_tag, compare, read_details, folder_size, view_map, fetch, unlock, read_space, view_space, view_types, recent, open_recent, quick, plan_names, rename_all, find_twins, recycle_twins, drop_found, quit
         ])
         .run(tauri::generate_context!())
         .expect("VynK Files could not start");

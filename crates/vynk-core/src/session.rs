@@ -15,6 +15,7 @@ use crate::entry::Entry;
 use crate::index::Index;
 use crate::listing::{ListError, list_dir};
 use crate::packed;
+use crate::tags;
 use crate::paths::verbatim;
 use crate::ask::Ask;
 use crate::search::{self, Scope};
@@ -49,6 +50,8 @@ pub struct Row {
     pub folder: Option<String>,
     /// The passage that matched.
     pub note: Option<String>,
+    /// Its colour.
+    pub tag: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -416,16 +419,50 @@ impl Session {
 
     pub fn rows(&self, start: usize, end: usize) -> Rows {
         let (entries, view, version) = self.shown();
+        let dir = self.folder().unwrap_or_default();
         let end = end.min(view.len()).min(start.saturating_add(1000));
         let start = start.min(end);
         let rows = view[start..end]
             .iter()
             .map(|&i| {
                 let e = &entries[i as usize];
-                Row { id: e.id, name: e.name.clone(), dir: e.is_dir(), size: e.size, modified: e.modified, hidden: e.hidden(), folder: e.folder.as_ref().map(|f| f.to_string_lossy().into_owned()), note: e.note.clone() }
+                Row { id: e.id, name: e.name.clone(), dir: e.is_dir(), size: e.size, modified: e.modified, hidden: e.hidden(), folder: e.folder.as_ref().map(|f| f.to_string_lossy().into_owned()), note: e.note.clone(), tag: tags::of(&e.path(&dir)) }
             })
             .collect();
         Rows { version, start, rows }
+    }
+
+    /// The rows look different now, though the files are the same.
+    pub fn redraw(&self) {
+        let status = {
+            let mut i = self.inner.lock();
+            i.version += 1;
+            self.status_of(&i)
+        };
+        (self.notify)(status);
+    }
+
+    /// How each item on show differs from the one of the same name in another folder: "only" here, "newer", "older",
+    /// "differs" or "same". Folders are the same when there is one of that name; what is in them isn't looked at.
+    pub fn compare(&self, other: &Self) -> Vec<(u32, &'static str)> {
+        let (mine, view, _) = self.shown();
+        let theirs = other.shown().0;
+        let there: HashMap<(String, bool), &Entry> = theirs.iter().map(|e| ((e.name.to_lowercase(), e.is_dir()), e)).collect();
+        view.iter()
+            .map(|&i| {
+                let e = &mine[i as usize];
+                let how = match there.get(&(e.name.to_lowercase(), e.is_dir())) {
+                    None => "only",
+                    Some(_) if e.is_dir() => "same",
+                    // USB sticks keep the time only to two seconds
+                    Some(o) if e.modified > o.modified + 2000 => "newer",
+                    Some(o) if e.modified < o.modified - 2000 => "older",
+                    Some(o) if e.size != o.size => "differs",
+                    _ => "same",
+                };
+                (e.id, how)
+            })
+            .collect()
     }
 
     /// Ids of the rows `a..=b`, either way round.
@@ -521,6 +558,23 @@ mod tests {
     fn session() -> Arc<Session> {
         Session::new(1, Arc::new(|_| {}))
     }
+    #[test]
+    fn compares_two_folders() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
+        for (dir, name, text, time) in [(&a, "same.txt", "1", 50), (&b, "SAME.txt", "1", 51), (&a, "new.txt", "1", 90), (&b, "new.txt", "1", 50), (&a, "size.txt", "12", 50), (&b, "size.txt", "1", 50), (&a, "mine.txt", "", 1)] {
+            fs::create_dir_all(dir.join("sub")).unwrap();
+            fs::write(dir.join(name), text).unwrap();
+            fs::File::options().write(true).open(dir.join(name)).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + time)).unwrap();
+        }
+        let (x, y) = (session(), session());
+        x.open(&a, ViewSpec::default());
+        y.open(&b, ViewSpec::default());
+        let how = |a: &Session, b: &Session| a.compare(b).into_iter().map(|c| c.1).collect::<Vec<_>>();
+        assert_eq!(how(&x, &y), ["same", "only", "newer", "same", "differs"]);
+        assert_eq!(how(&y, &x), ["same", "older", "same", "differs"]);
+    }
+
     fn names(s: &Session) -> Vec<String> {
         s.rows(0, 1000).rows.into_iter().map(|r| r.name).collect()
     }

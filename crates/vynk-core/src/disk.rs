@@ -99,6 +99,17 @@ pub struct SpaceView {
     pub rest: u64,
 }
 
+/// A folder or file in the map, with the larger things inside it.
+#[derive(Debug, Serialize)]
+pub struct Block {
+    pub id: u32,
+    pub name: String,
+    pub dir: bool,
+    pub size: u64,
+    pub kind: &'static str,
+    pub inside: Vec<Block>,
+}
+
 /// Files below this are only counted.
 const LARGE: u64 = 1 << 20;
 
@@ -225,6 +236,29 @@ impl Space {
             r.types.truncate(8);
         }
         Some(rows)
+    }
+
+    /// A folder with everything in it that is large enough to be seen on a map.
+    pub fn map(&self, id: u32) -> Option<Block> {
+        let me = self.nodes.get(id as usize).filter(|n| n.dir)?;
+        let least = (me.size / 500).max(1);
+        // whatever holds something large is itself large, and comes before it
+        let mut inside: HashMap<u32, Vec<u32>> = HashMap::from([(id, Vec::new())]);
+        for (i, n) in self.nodes.iter().enumerate().skip(id as usize + 1).filter(|(_, n)| n.size >= least) {
+            if let Some(list) = inside.get_mut(&n.parent) {
+                list.push(i as u32);
+                if n.dir {
+                    inside.insert(i as u32, Vec::new());
+                }
+            }
+        }
+        fn block(s: &Space, id: u32, inside: &HashMap<u32, Vec<u32>>) -> Block {
+            let n = &s.nodes[id as usize];
+            let mut list: Vec<Block> = inside.get(&id).into_iter().flatten().map(|&i| block(s, i, inside)).collect();
+            list.sort_by_key(|b| std::cmp::Reverse(b.size));
+            Block { id, name: n.name.to_string(), dir: n.dir, size: n.size, kind: if n.dir { "" } else { KINDS[kind(&ending(&n.name))] }, inside: list }
+        }
+        Some(block(self, id, &inside))
     }
 
     /// The largest things in a folder, the largest first.

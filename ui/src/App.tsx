@@ -1,10 +1,11 @@
-import { ChartPie, Copy, Folder, Home as HomeIcon, Plus, Settings as Cog, Sparkles, X } from "lucide-react";
+import { ChartPie, Copy, Folder, Home as HomeIcon, Pin, Plus, Settings as Cog, Sparkles, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type HomeInfo } from "./api";
 import Browser from "./Browser";
 import { parseSearch, searchPath, title } from "./format";
 import { PlaceIcon } from "./icons";
+import Popup, { colours } from "./Popup";
 import Settings from "./Settings";
 import { Heading } from "./Letters";
 import { Duplicates, Space } from "./Tools";
@@ -13,7 +14,7 @@ import { nextJob, useStep } from "./job";
 /** `history` holds folder paths; "" is Home. The engine knows a pane by its id. */
 type Pane = { id: number; history: string[]; at: number };
 /** One pane, or two side by side. `focus` is the one that keys and the sidebar act on. */
-type Tab = { id: number; panes: Pane[]; focus: number };
+type Tab = { id: number; panes: Pane[]; focus: number; pinned?: boolean; comparing?: boolean };
 type State = { tabs: Tab[]; active: number };
 export type Say = (what: unknown, undo?: boolean) => void;
 
@@ -48,11 +49,31 @@ const newPane = (path = ""): Pane => ({ id: nextId++, history: [path], at: 0 });
 const newTab = (path = ""): Tab => ({ id: nextId++, panes: [newPane(path)], focus: 0 });
 const pathOf = (p: Pane) => p.history[p.at];
 
+/** Tabs as they are kept for the next start. A search isn't run again: its folder is opened. */
+type Kept = { paths: string[]; pinned?: boolean };
+const keep = (t: Tab): Kept => ({ paths: t.panes.map((p) => parseSearch(pathOf(p))?.base ?? pathOf(p)), pinned: t.pinned });
+const back = (k: Kept): Tab => ({ ...newTab(), panes: k.paths.slice(0, 2).map((p) => newPane(p)), pinned: k.pinned });
+export const keepsTabs = () => localStorage.getItem("keep-tabs") !== "no";
+export const setKeepsTabs = (on: boolean) => localStorage.setItem("keep-tabs", on ? "yes" : "no");
+const firstTabs = (): State => {
+  try {
+    const { tabs, active } = JSON.parse(localStorage.getItem("tabs") ?? "") as { tabs: Kept[]; active: number };
+    // pinned ones always come back
+    const list = tabs.filter((t) => t.paths?.length && t.paths.every((p) => typeof p === "string") && (t.pinned || keepsTabs())).map(back);
+    if (list.length) return { tabs: list, active: (keepsTabs() ? (list[active] ?? list[0]) : list[0]).id };
+  } catch {
+    // the first start
+  }
+  const t = newTab();
+  return { tabs: [t], active: t.id };
+};
+
 export default function App() {
-  const [{ tabs, active }, setState] = useState<State>(() => {
-    const t = newTab();
-    return { tabs: [t], active: t.id };
-  });
+  const [{ tabs, active }, setState] = useState<State>(firstTabs);
+  useEffect(() => localStorage.setItem("tabs", JSON.stringify({ tabs: tabs.map(keep), active: tabs.findIndex((t) => t.id === active) })), [tabs, active]);
+  const closed = useRef<Kept[]>([]);
+  const [tabMenu, setTabMenu] = useState<{ x: number; y: number; tab: Tab } | null>(null);
+  const dragged = useRef<number | null>(null);
   const [home, setHome] = useState<HomeInfo>({ places: [], drives: [] });
   const [toast, setToast] = useState<{ text: string; undo?: boolean } | null>(null);
   const toastTimer = useRef(0);
@@ -120,6 +141,7 @@ export default function App() {
   }, []);
   const closeTab = useCallback(
     (tab: Tab) => {
+      closed.current.push(keep(tab));
       tab.panes.forEach((p) => void api.closeTab(p.id));
       setState((s) => {
         const at = s.tabs.findIndex((t) => t.id === tab.id);
@@ -130,13 +152,34 @@ export default function App() {
     },
     [],
   );
+  const add = (t: Tab) => setState((s) => ({ tabs: [...s.tabs, t], active: t.id }));
+  const reopen = () => {
+    const last = closed.current.pop();
+    if (last) add(back(last));
+  };
+  /** Pinned tabs stand first. */
+  const pin = (tab: Tab) =>
+    setState((s) => {
+      const tabs = s.tabs.map((t) => (t.id === tab.id ? { ...t, pinned: !t.pinned } : t));
+      return { ...s, tabs: [...tabs.filter((t) => t.pinned), ...tabs.filter((t) => !t.pinned)] };
+    });
+  /** A dragged tab changes places with those it passes, but pinned ones stay among themselves. */
+  const passes = (over: Tab) =>
+    setState((s) => {
+      const from = s.tabs.findIndex((t) => t.id === dragged.current);
+      const to = s.tabs.findIndex((t) => t.id === over.id);
+      if (from < 0 || to < 0 || from === to || !s.tabs[from].pinned !== !s.tabs[to].pinned) return s;
+      const tabs = [...s.tabs];
+      tabs.splice(to, 0, ...tabs.splice(from, 1));
+      return { ...s, tabs };
+    });
   /** Opens a second pane on the same folder, or closes the one that is not in use. */
   const split = useCallback(
     (tab: Tab) => {
       const [here, other] = [tab.panes[tab.focus], tab.panes[1 - tab.focus]];
       if (other) void api.closeTab(other.id);
       const second = newPane(pathOf(here));
-      change(tab.id, (t) => (other ? { ...t, panes: [here], focus: 0 } : { ...t, panes: [here, second], focus: 1 }));
+      change(tab.id, (t) => (other ? { ...t, panes: [here], focus: 0, comparing: false } : { ...t, panes: [here, second], focus: 1 }));
     },
     [change],
   );
@@ -147,13 +190,17 @@ export default function App() {
 
   const onKey = (e: KeyboardEvent) => {
     const k = e.key.toLowerCase();
-    if (settings || tool || closing) return;
+    if (settings || tool || closing || tabMenu) return;
+    if (k === "f2" && e.shiftKey && here.panes[1]) {
+      e.preventDefault();
+      return change(active, (t) => ({ ...t, comparing: !t.comparing }));
+    }
     if (k === "f6" && here.panes[1]) {
       e.preventDefault();
       return change(active, (t) => ({ ...t, focus: 1 - t.focus }));
     }
     if (!e.ctrlKey || e.altKey) return;
-    if (k === "t") openTab();
+    if (k === "t") e.shiftKey ? reopen() : openTab();
     else if (k === "w") closeTab(here);
     else if (k === "\\") split(here);
     else if (k === "z" && !(e.target instanceof HTMLInputElement)) {
@@ -207,15 +254,27 @@ export default function App() {
             key={t.id}
             role="tab"
             aria-selected={t.id === active}
-            className={t.id === active ? "tab on" : "tab"}
+            className={`tab${t.id === active ? " on" : ""}${t.pinned ? " pinned" : ""}`}
             title={tabHint(t)}
-            onMouseDown={(e) => e.button === 0 && setState((s) => ({ ...s, active: t.id }))}
-            onAuxClick={(e) => e.button === 1 && closeTab(t)}
+            onMouseDown={(e) => {
+              if (e.button !== 0) return;
+              dragged.current = t.id;
+              setState((s) => ({ ...s, active: t.id }));
+            }}
+            onMouseEnter={(e) => (e.buttons === 1 ? passes(t) : (dragged.current = null))}
+            onContextMenu={(e) => setTabMenu({ x: e.clientX, y: e.clientY, tab: t })}
+            onAuxClick={(e) => e.button === 1 && !t.pinned && closeTab(t)}
           >
             <span>{tabTitle(t)}</span>
-            <button aria-label="Close tab" onMouseDown={(e) => e.stopPropagation()} onClick={() => closeTab(t)}>
-              <X size={14} />
-            </button>
+            {t.pinned ? (
+              <button aria-label="Unpin tab" title="Unpin" onMouseDown={(e) => e.stopPropagation()} onClick={() => pin(t)}>
+                <Pin size={13} />
+              </button>
+            ) : (
+              <button aria-label="Close tab" onMouseDown={(e) => e.stopPropagation()} onClick={() => closeTab(t)}>
+                <X size={14} />
+              </button>
+            )}
           </div>
         ))}
         <button className="icon" aria-label="New tab" title="New tab (Ctrl+T)" onClick={() => openTab()}>
@@ -246,6 +305,12 @@ export default function App() {
             </button>
           </div>
         ))}
+        <h2>Tags</h2>
+        <div className="dots">
+          {colours.map((c) => (
+            <button key={c} className={`dot t-${c}${herePath === searchPath("", `tag:${c}`) ? " on" : ""}`} aria-label={`Everything tagged ${c}`} title={`Everything tagged ${c}`} onClick={() => go(pane.id, searchPath("", `tag:${c}`))} />
+          ))}
+        </div>
         <h2>Tools</h2>
         <button className="side" onClick={() => setTool({ kind: "space", path: home.drives[0]?.path ?? "" })}>
           <ChartPie size={17} />
@@ -278,6 +343,8 @@ export default function App() {
                 openTab={openTab}
                 focusPane={() => t.focus !== i && change(t.id, (x) => ({ ...x, focus: i }))}
                 split={() => split({ ...t, focus: i })}
+                comparing={!!t.comparing && !!t.panes[1]}
+                compare={() => change(t.id, (x) => ({ ...x, comparing: !x.comparing }))}
                 say={say}
                 isSaved={smart.some((f) => f.path === pathOf(p))}
                 saveSearch={(name) => keepSmart([...smart, { name, path: pathOf(p) }])}
@@ -291,6 +358,20 @@ export default function App() {
           </div>
         ))}
       </main>
+      {tabMenu && (
+        <Popup
+          at={tabMenu}
+          close={() => setTabMenu(null)}
+          list={[
+            [tabMenu.tab.pinned ? "Unpin" : "Pin", "", () => pin(tabMenu.tab)],
+            ["Open another like this", "", () => add({ ...back(keep(tabMenu.tab)), pinned: false })],
+            ["Reopen closed tab", "Ctrl+Shift+T", reopen],
+            null,
+            ["Close", "Ctrl+W", () => closeTab(tabMenu.tab)],
+            ["Close the others", "", () => tabs.filter((t) => t.id !== tabMenu.tab.id && !t.pinned).forEach(closeTab)],
+          ]}
+        />
+      )}
       {settings && <Settings close={() => setSettings(false)} say={say} />}
       {tool?.kind === "space" && <Space path={tool.path} drives={home.drives} close={() => setTool(null)} say={say} go={(p) => (setTool(null), go(pane.id, p))} />}
       {tool?.kind === "duplicates" && <Duplicates path={tool.path} close={() => setTool(null)} say={say} go={(p) => (setTool(null), go(pane.id, p))} />}

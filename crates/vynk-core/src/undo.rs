@@ -14,6 +14,7 @@ use windows::core::{HRESULT, PCWSTR, Ref, Result as WinResult, implement};
 
 use crate::ops::{self, OpError, Ui};
 use crate::paths::{verbatim, wide};
+use crate::tags;
 
 /// What an operation really did.
 #[derive(Debug, Default)]
@@ -185,6 +186,9 @@ impl History {
         }
         // after something new, what was undone before no longer fits
         self.undone.lock().clear();
+        if matches!(kind, Kind::Move | Kind::Rename) {
+            tags::moved(&pairs);
+        }
         self.keep(kind, pairs);
     }
 
@@ -239,6 +243,9 @@ impl History {
         if step.kind != Kind::NewFolder {
             self.keep(step.kind, left);
         }
+        if matches!(step.kind, Kind::Move | Kind::Rename) {
+            tags::moved(&again.iter().map(|(from, to)| (to.clone(), from.clone())).collect::<Vec<_>>());
+        }
         if !again.is_empty() {
             self.undone.lock().push(Step { kind: step.kind, pairs: again });
         }
@@ -291,6 +298,9 @@ impl History {
             }
         }
         let n = done.len();
+        if matches!(step.kind, Kind::Move | Kind::Rename) {
+            tags::moved(&done);
+        }
         self.keep(step.kind, done);
         if !left.is_empty() {
             self.undone.lock().push(Step { kind: step.kind, pairs: left });

@@ -1,11 +1,12 @@
 import { ArrowUp, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Say } from "./App";
-import { api, type Drive, type KindRow, type Twins } from "./api";
+import { api, type Drive, type Block, type KindRow, type Twins } from "./api";
 import { count, parent, size, title, when } from "./format";
 import { FileIcon } from "./icons";
 import { Heading } from "./Letters";
 import { nextJob, useStep } from "./job";
+import TreeMap from "./TreeMap";
 
 type Props = { path: string; close: () => void; say: Say; go: (path: string) => void };
 
@@ -118,7 +119,9 @@ export function Space({ path, drives, close, say, go }: Props & { drives: Drive[
   const [view, job, setView] = useJob(base, (id) => (base ? api.readSpace(base, id) : Promise.resolve(null)), say);
   const step = useStep(job);
   const [node, setNode] = useState(0);
-  const [byType, setByType] = useState(false);
+  const [look, setLook] = useState<"folders" | "types" | "map">("folders");
+  const [map, setMap] = useState<Block | null>(null);
+  const byType = look === "types";
   const [types, setTypes] = useState<KindRow[] | null>(null);
   const open = (id: number) => api.viewSpace(id).then((v) => v && (setNode(id), setView(v)), say);
   useEffect(() => {
@@ -128,6 +131,13 @@ export function Space({ path, drives, close, say, go }: Props & { drives: Drive[
     api.viewTypes(node).then((t) => gone || setTypes(t), (e) => gone || say(e));
     return () => void (gone = true);
   }, [byType, view]);
+  useEffect(() => {
+    setMap(null);
+    if (look !== "map" || !view) return;
+    let gone = false;
+    api.viewMap(node).then((m) => gone || setMap(m), (e) => gone || say(e));
+    return () => void (gone = true);
+  }, [look, view]);
   const top = view?.rows[0]?.size ?? 1;
   return (
     <Sheet name="What takes up space" close={close}>
@@ -146,12 +156,15 @@ export function Space({ path, drives, close, say, go }: Props & { drives: Drive[
         )}
       </div>
       <div className="tabs2" role="tablist">
-        <button role="tab" aria-selected={!byType} onClick={() => setByType(false)}>Folders</button>
-        <button role="tab" aria-selected={byType} onClick={() => setByType(true)}>File types</button>
+        <button role="tab" aria-selected={look === "folders"} onClick={() => setLook("folders")}>Folders</button>
+        <button role="tab" aria-selected={byType} onClick={() => setLook("types")}>File types</button>
+        <button role="tab" aria-selected={look === "map"} onClick={() => setLook("map")}>Map</button>
       </div>
       <div className="scroll">
         {!view ? (
           <p role="status">Adding up sizes… {step && `${count(step.done)} files so far`}</p>
+        ) : look === "map" && view.size > 0 ? (
+          map && <TreeMap top={map} path={view.path} names={kindName} open={open} show={go} />
         ) : byType && view.size > 0 ? (
           types && <Types key={view.path} rows={types} go={go} />
         ) : (
