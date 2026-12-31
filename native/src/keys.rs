@@ -96,7 +96,8 @@ mod tests {
     use super::*;
     #[test]
     fn finds_commands() {
-        let of = |s: &str| pressed(&Keystroke::parse(s).unwrap());
+        crate::words::start("de"); // as in the other tests: there is one language for all of them
+        let of = |s: &'static str| pressed(&Keystroke::parse(s).unwrap());
         assert_eq!([of("ctrl-shift-n"), of("alt-left"), of("f2"), of("pageup"), of("ctrl-\\"), of("space")], ["Ctrl+Shift+N", "Alt+Left", "F2", "PageUp", "Ctrl+\\", "Space"]);
         let mut chosen = Chosen::new();
         assert_eq!(command_of(&chosen, "Ctrl+Shift+Z"), Some("redo"));

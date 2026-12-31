@@ -76,6 +76,10 @@ pub struct Pane {
     pub list: UniformListScrollHandle,
     pub tiles: VirtualListScrollHandle,
     pub understood: String,
+    pub columns: Vec<crate::columns::Column>,
+    /// The chosen folder that stands in the last column.
+    pub ahead: Option<String>,
+    pub strip: ScrollHandle,
     pub marks: HashMap<u32, &'static str>,
     /// How many view changes are on their way.
     busy: usize,
@@ -135,6 +139,9 @@ impl Pane {
     }
     pub fn grouped(&self) -> bool {
         self.spec.group != GroupBy::None
+    }
+    pub fn in_columns(&self) -> bool {
+        self.look == Look::Columns && !self.searching() && !self.is_bin() && !self.path().is_empty()
     }
     pub fn tiled(&self) -> bool {
         self.look == Look::Tiles
@@ -235,6 +242,16 @@ pub struct Dragged {
     pub text: SharedString,
 }
 
+/// What is known about the chosen item.
+#[derive(Default)]
+pub struct Facts {
+    pub key: String,
+    pub known: Option<vynk_core::details::Details>,
+    pub job: Option<u32>,
+    /// Bytes and files, added up.
+    pub sum: Option<(u64, u64)>,
+}
+
 pub enum Picture {
     Asked,
     None,
@@ -267,6 +284,10 @@ pub struct Shell {
     last: (u32, u32),
     pub window: isize,
     pub sidebar: ScrollHandle,
+    pub peek: Option<crate::peek::Peek>,
+    pub facts: Facts,
+    /// How far jobs without a bar of their own are.
+    pub steps: HashMap<u32, u64>,
 }
 
 impl Shell {
@@ -304,6 +325,9 @@ impl Shell {
             last: (0, 0),
             window: handle(window),
             sidebar: ScrollHandle::new(),
+            peek: None,
+            facts: Facts::default(),
+            steps: HashMap::new(),
         };
         let (kept, front) = (std::mem::take(&mut me.store.tabs), me.store.active);
         if me.store.keep_tabs {
@@ -410,10 +434,16 @@ impl Shell {
 
     fn heard(&mut self, n: News, window: &mut Window, cx: &mut Context<Self>) {
         match n {
-            News::Status(s) => self.changed(s.tab, window, cx),
+            News::Status(s) => {
+                if !self.column_changed(s.tab) {
+                    self.changed(s.tab, window, cx);
+                }
+            }
             News::Step { job, done, total } => {
                 if let Some(w) = self.works.iter_mut().find(|w| w.job == job) {
                     (w.done, w.total) = (done, total);
+                } else {
+                    self.steps.insert(job, done);
                 }
             }
             News::Sorted(n) => self.say(tf("Your folder rules sorted {0}.", &[&items(n)]), true, cx),
@@ -485,7 +515,7 @@ impl Shell {
         let session = engine().session(id);
         let mut p = Pane {
             id, status: session.status(), session, history: vec![path], at: 0, spec: ViewSpec::default(), look, groups: Vec::new(), lines: Lines::default(), width: 800.0, ids: HashSet::new(), anchor: 0, focus: None, pending: None,
-            search, address, typing_path: false, list: UniformListScrollHandle::new(), tiles: VirtualListScrollHandle::new(), understood: String::new(), marks: HashMap::new(), busy: 0, asked: String::new(), _watch: watch,
+            search, address, typing_path: false, list: UniformListScrollHandle::new(), tiles: VirtualListScrollHandle::new(), understood: String::new(), columns: Vec::new(), ahead: None, strip: ScrollHandle::new(), marks: HashMap::new(), busy: 0, asked: String::new(), _watch: watch,
         };
         self.arrive(&mut p, "", window, cx);
         p
@@ -543,6 +573,8 @@ impl Shell {
     pub fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         self.renaming = None;
+        self.peek = None;
+        self.set_columns(window, cx);
         self.finder.open = false;
         self.focus.focus(window, cx);
         self.store.tabs = self.tabs.iter().map(Self::keep).collect();
@@ -701,6 +733,7 @@ impl Shell {
             self.ask_password(id, None, &name, act(|_, _, _| {}), window, cx);
         }
         self.compare(window, cx);
+        self.follow(window, cx);
     }
     /// Notes how the items of both panes differ.
     pub fn compare(&mut self, _: &Window, _: &mut Context<Self>) {
@@ -751,7 +784,7 @@ impl Shell {
             v.sort = key;
         }, window, cx);
     }
-    pub fn look_like(&mut self, look: Look, cx: &mut Context<Self>) {
+    pub fn look_like(&mut self, look: Look, window: &Window, cx: &mut Context<Self>) {
         self.store.layout = look.word().into();
         self.store.save();
         let p = self.pane_mut();
@@ -760,6 +793,7 @@ impl Shell {
         if let Some((at, _)) = p.focus {
             p.reveal(at);
         }
+        self.set_columns(window, cx);
         cx.notify();
     }
     pub fn refresh(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -967,7 +1001,7 @@ impl Shell {
         }
     }
     /// What isn't on the disk is brought there before it can be used.
-    fn fetched(&mut self, ids: Vec<u32>, look: bool, then: Act, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn fetched(&mut self, ids: Vec<u32>, look: bool, then: Act, window: &mut Window, cx: &mut Context<Self>) {
         let p = self.pane();
         if !p.away() {
             return then(self, window, cx);
@@ -1325,11 +1359,13 @@ impl Shell {
             MouseButton::Left => p.pick(at, row.id),
             _ => {}
         }
+        self.follow(window, cx);
         cx.notify();
     }
-    pub fn mouse_up(&mut self, cx: &mut Context<Self>) {
+    pub fn mouse_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((at, id)) = self.press.take() {
             self.pane_mut().pick(at, id);
+            self.follow(window, cx);
             cx.notify();
         }
     }
@@ -1397,6 +1433,7 @@ impl Shell {
             }
             return self.open_menu(at, l, false, cx);
         };
+        let look = self.item(&t("Preview"), "preview", |s, w, cx| s.preview(w, cx));
         if bin {
             l.extend([self.item(&t("Restore"), "", |s, w, cx| s.restore(false, w, cx)), None, self.item(&t("Delete for good…"), "recycle", |s, _, cx| s.erase(false, cx))]);
             return self.open_menu(at, l, false, cx);
@@ -1404,6 +1441,9 @@ impl Shell {
         let over = other.as_ref().map(|o| self.item(&tf("Copy to {0}", &[&title(o)]), &t("Other pane"), |s, w, cx| s.send_over(Transfer::Copy, w, cx)));
         if !many {
             l.push(open);
+            if !(away && r.dir) {
+                l.push(look);
+            }
         }
         if away {
             if r.folder.is_some() && !many {
@@ -1513,8 +1553,20 @@ impl Shell {
     pub fn location(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(r) = self.pane().one() else { return };
         let Some(to) = r.folder else { return };
-        self.pane_mut().pending = Some(Pending { name: r.name, rename: false });
-        self.go(to, window, cx);
+        self.go_to(&to, &r.name, window, cx);
+    }
+    /// Opens a folder with one item in it chosen.
+    pub fn go_to(&mut self, folder: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let p = self.pane_mut();
+        p.pending = Some(Pending { name: name.into(), rename: false });
+        if p.path() == folder {
+            if let Some((at, id)) = p.session.locate(name) {
+                p.pending = None;
+                p.pick(at, id);
+            }
+            return self.follow(window, cx);
+        }
+        self.go(folder, window, cx);
     }
 
     // -------------------------------------------------------------- keyboard
@@ -1547,6 +1599,13 @@ impl Shell {
             "search" => self.to_search(window, cx),
             "refresh" => self.refresh(window, cx),
             "open" => if let Some(r) = self.pane().one() { self.open_row(&r, window, cx) },
+            "preview" => self.preview(window, cx),
+            "details" => {
+                self.store.details = !self.store.details;
+                self.store.save();
+                self.facts = Facts::default();
+                self.follow(window, cx);
+            }
             "newFolder" => self.new_folder(window, cx),
             "rename" => self.start_rename(window, cx),
             "copy" => self.copy(Transfer::Copy, window, cx),
@@ -1557,10 +1616,11 @@ impl Shell {
             "selectAll" => {
                 let p = self.pane_mut();
                 p.ids = p.session.range(0, p.total().saturating_sub(1)).into_iter().collect();
+                self.follow(window, cx);
             }
-            "list" => self.look_like(Look::List, cx),
-            "tiles" => self.look_like(Look::Tiles, cx),
-            "columns" => self.look_like(Look::Columns, cx),
+            "list" => self.look_like(Look::List, window, cx),
+            "tiles" => self.look_like(Look::Tiles, window, cx),
+            "columns" => self.look_like(Look::Columns, window, cx),
             "hidden" => self.change_view(id, |v| v.show_hidden = !v.show_hidden, window, cx),
             _ => {}
         }
@@ -1612,6 +1672,10 @@ impl Shell {
             }
             return;
         }
+        if self.peek.is_some() && keys == "Escape" {
+            self.close_peek(window, cx);
+            return cx.stop_propagation();
+        }
         let typing = !mine;
         let home = self.pane().path().is_empty();
         if typing {
@@ -1662,6 +1726,13 @@ impl Shell {
         let p = self.pane_mut();
         let at = p.focus.map(|f| f.0);
         let tiles = p.tiled();
+        if p.in_columns() && matches!(plain, "Left" | "Right") {
+            let to = if (plain == "Right") != rtl { p.one().filter(|r| r.dir).map(|r| p.full(&r)) } else { Some(parent(p.path())).filter(|p| !p.is_empty()) };
+            if let Some(to) = to {
+                self.go(to, window, cx);
+            }
+            return cx.stop_propagation();
+        }
         let page = (if tiles { p.tiles.bounds().size.height / px(TILE.1) } else { p.list.0.borrow().base_handle.bounds().size.height / px(ROW) - 1.0 }).max(1.0) as isize * p.lines.across as isize;
         let here = at.map_or(-1, |a| a as isize);
         match plain {
@@ -1686,6 +1757,7 @@ impl Shell {
                 }
             }
         }
+        self.follow(window, cx);
         cx.notify();
         cx.stop_propagation();
     }

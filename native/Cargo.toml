@@ -15,6 +15,7 @@ icu_locale_core = "2"
 icu_plurals = "2"
 # lets the plural rules be shared between threads
 icu_provider = { version = "2", features = ["sync"] }
+image = { version = "0.25", default-features = false }
 parking_lot = "0.12"
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }

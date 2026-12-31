@@ -10876,6 +10876,7 @@ dependencies = [
  "icu_locale_core",
  "icu_plurals",
  "icu_provider",
+ "image",
  "parking_lot",
  "raw-window-handle",
  "serde",

@@ -2,12 +2,14 @@
 #![windows_subsystem = "windows"]
 extern crate gpui_kit as gpui;
 
+mod columns;
 mod draw;
 mod engine;
 mod keys;
 mod lines;
 mod look;
 mod paths;
+mod peek;
 mod shell;
 mod store;
 mod words;

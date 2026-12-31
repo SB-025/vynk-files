@@ -103,7 +103,7 @@ fn xml_text(xml: &[u8], everything: bool, out: &mut String) {
     }
 }
 
-fn stored(path: &Path) -> windows::core::Result<StorageFile> {
+pub(crate) fn stored(path: &Path) -> windows::core::Result<StorageFile> {
     StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()
 }
 

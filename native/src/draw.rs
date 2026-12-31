@@ -75,13 +75,16 @@ pub fn button(id: impl Into<ElementId>, name: String, main: bool) -> Stateful<Di
         .hover(|d| d.opacity(0.85))
         .child(name)
 }
-fn link(id: impl Into<ElementId>, name: String) -> Stateful<Div> {
+pub fn link(id: impl Into<ElementId>, name: String) -> Stateful<Div> {
     div().id(id).role(Role::Button).aria_label(name.clone()).flex_none().text_color(c().accent).hover(|d| d.opacity(0.8)).child(name)
 }
-fn cross(id: impl Into<ElementId>, name: String) -> Stateful<Div> {
-    div().id(id).role(Role::Button).aria_label(name.clone()).size(px(22.)).flex_none().flex().items_center().justify_center().rounded(px(5.)).hover(|d| d.bg(c().line)).child(icon("x", 13., c().soft)).tooltip(hint(name))
+pub fn cross(id: impl Into<ElementId>, name: String) -> Stateful<Div> {
+    small(id, "x", name)
 }
-fn cut_off(d: Div) -> Div {
+fn small(id: impl Into<ElementId>, picture: &str, name: String) -> Stateful<Div> {
+    div().id(id).role(Role::Button).aria_label(name.clone()).size(px(22.)).flex_none().flex().items_center().justify_center().rounded(px(5.)).hover(|d| d.bg(c().line)).child(icon(picture, 13., c().soft)).tooltip(hint(name))
+}
+pub fn cut_off(d: Div) -> Div {
     d.overflow_hidden().whitespace_nowrap().text_ellipsis()
 }
 fn target(d: StyleRefinement) -> StyleRefinement {
@@ -94,7 +97,7 @@ impl Shell {
         if k.is_empty() { t(text) } else { format!("{} ({k})", t(text)) }
     }
     /// Takes files that are let go over it.
-    fn takes(&self, d: Stateful<Div>, to: &str, cx: &Cx) -> Stateful<Div> {
+    pub fn takes(&self, d: Stateful<Div>, to: &str, cx: &Cx) -> Stateful<Div> {
         if to.is_empty() || parse_search(to).is_some() {
             return d;
         }
@@ -141,7 +144,7 @@ impl Shell {
                 .when(!on, |d| d.hover(|d| d.bg(c().hover)))
                 .child(cut_off(div().flex_1()).child(name))
                 .child(if pinned {
-                    cross(("unpin", id as usize), t("Unpin tab")).child(icon("pin", 13., k.accent)).press(cx.listener(move |s, _, w, cx| {
+                    small(("unpin", id as usize), "pin", t("Unpin tab")).press(cx.listener(move |s, _, w, cx| {
                         cx.stop_propagation();
                         s.pin(id, w, cx);
                     }))
@@ -285,10 +288,12 @@ impl Shell {
                 d.child(tool("new-folder", "folder-plus", self.with_key("New folder", "newFolder"), false, can).press(go("newFolder")))
                     .child(tool("hidden", if dim { "eye-off" } else { "eye" }, self.with_key(if dim { "Show hidden items" } else { "Hide hidden items" }, "hidden"), !dim, true).press(go("hidden")))
                     .child(tool("look", if tiles { "list" } else { "layout-grid" }, self.with_key(if tiles { "Show as a list" } else { "Show as pictures" }, if tiles { "list" } else { "tiles" }), false, true).press(go(if tiles { "list" } else { "tiles" })))
+                    .child(tool("columns", "columns-3", self.with_key(if p.look == Look::Columns { "Show as a list" } else { "Show in columns" }, "columns"), p.look == Look::Columns, true).press(go(if p.look == Look::Columns { "list" } else { "columns" })))
                     .child(tool("group", "rows-3", t("Group the items"), p.grouped(), true).press(cx.listener(move |s, e: &ClickEvent, _, cx| {
                         s.focus_pane(id, cx);
                         s.group_menu(e.position(), cx);
                     })))
+                    .child(tool("details-button", "info", self.with_key(if self.store.details { "Hide details" } else { "Show details" }, "details"), self.store.details, true).press(go("details")))
             })
             .when(self.tab().panes.len() == 2, |d| {
                 let on = self.tab().comparing;
@@ -330,7 +335,15 @@ impl Shell {
         let path = parse_search(p.path()).map_or(p.path(), |s| s.1);
         let all = if path.is_empty() { Vec::new() } else { crumbs(path) };
         // the last ones say the most, so in a deep folder the first go
-        let skip = all.len().saturating_sub(if self.tab().panes.len() == 2 { 2 } else { 5 });
+        let mut room = p.width - if self.tab().panes.len() == 2 { 380. } else { 540. };
+        let mut skip = all.len().saturating_sub(1);
+        for (i, (name, _)) in all.iter().enumerate().rev() {
+            room -= name.chars().count() as f32 * 7.2 + 28.;
+            if room < 0. {
+                break;
+            }
+            skip = i;
+        }
         for (i, (name, to)) in all.into_iter().enumerate().skip(skip) {
             parts.push(icon("chevron-right", 13., k.soft).into_any_element());
             parts.push(crumb(i + 1, name, Some(to), cx).into_any_element());
@@ -348,7 +361,7 @@ impl Shell {
         let k = c();
         let full = !p.search.read(cx).value().is_empty();
         row()
-            .w(px(if wide { 560. } else if self.tab().panes.len() == 2 { 140. } else { 200. }))
+            .w(px(if wide { 560. } else if self.tab().panes.len() == 2 { 112. } else { 200. }))
             .h(px(if wide { 44. } else { 32. }))
             .flex_none()
             .px(px(8.))
@@ -525,9 +538,9 @@ impl Shell {
             .border_color(k.line)
             .text_color(k.soft)
             .child(head(SortKey::Name, "Name", None, cx))
-            .child(head(SortKey::Modified, if p.is_bin() { "Deleted" } else { "Modified" }, Some(MODIFIED), cx))
-            .child(if place { div().w(px(PLACE)).child(t(if p.is_bin() { "Was in" } else { "Location" })).into_any_element() } else { head(SortKey::Type, "Type", Some(KIND), cx) })
-            .child(head(SortKey::Size, "Size", Some(SIZE), cx))
+            .when(!p.in_columns(), |d| d.child(head(SortKey::Modified, if p.is_bin() { "Deleted" } else { "Modified" }, Some(MODIFIED), cx))
+            .when(place || p.width >= SLIM, |d| d.child(if place { div().w(px(PLACE)).child(t(if p.is_bin() { "Was in" } else { "Location" })).into_any_element() } else { head(SortKey::Type, "Type", Some(KIND), cx) }))
+            .child(head(SortKey::Size, "Size", Some(SIZE), cx)))
     }
 
     /// The picture of a file: its content, its icon, or a drawn one until that is there.
@@ -538,7 +551,7 @@ impl Shell {
         // programs show their own sign, and pictures and films themselves
         let own = matches!(kind.as_str(), "exe" | "lnk" | "ico" | "msi" | "url" | "appref-ms");
         let seen = vynk_core::ask::IMAGES.contains(&kind.as_str()) || matches!(kind.as_str(), "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "m4v" | "pdf" | "psd" | "cr2" | "nef" | "arw" | "dng" | "docx" | "pptx" | "xlsx");
-        let picture = if r.dir || p.plain || !(own || (seen && kind != "svg")) { None } else { self.picture(full, r.modified, if px_ > 40. { 176 } else { 40 }, own) };
+        let picture = if r.dir || p.plain || !(own || (seen && kind != "svg")) { None } else { self.picture(full, r.modified, if px_ > 100. { 352 } else if px_ > 40. { 176 } else { 40 }, own) };
         div()
             .size(px(px_))
             .flex_none()
@@ -552,6 +565,9 @@ impl Shell {
             .into_any_element()
     }
 
+    pub fn big(&mut self, path: &str, plain: bool, r: &Row) -> AnyElement {
+        self.thumb(&Path_ { pane: 0, path: path.into(), plain, active: false }, r, 176.)
+    }
     fn draw_item(&mut self, info: &Path_, at: usize, r: Row, tiles: bool, cx: &Cx) -> AnyElement {
         let k = c();
         let pane = info.pane;
@@ -559,6 +575,7 @@ impl Shell {
         let Some(p) = self.find(pane) else { return div().into_any_element() };
         let (on, focused, mark) = (p.ids.contains(&r.id), p.focus.is_some_and(|f| f.1 == r.id), p.marks.get(&r.id).copied());
         let (bin, away, found) = (p.is_bin(), p.away(), p.searching());
+        let (columns, broad) = (p.in_columns(), p.width >= SLIM);
         let full = p.full(&r);
         let renaming = self.renaming.as_ref().filter(|e| e.pane == pane && e.row.id == r.id).map(|e| e.input.clone());
         let drag = Dragged { pane, text: if on && self.find(pane).is_some_and(|p| p.ids.len() > 1) { crate::words::items(self.find(pane).map_or(0, |p| p.ids.len())).into() } else { r.name.clone().into() } };
@@ -594,9 +611,9 @@ impl Shell {
                 .h_full()
                 .px(px(9.))
                 .child(row().flex_1().min_w_0().gap(px(10.)).pr(px(12.)).child(picture).child(name).children(extra.into_iter().flatten()).children(note.map(|n| cut_off(div().flex_1()).text_size(px(12.)).text_color(k.soft).child(n))))
-                .child(cut_off(div().w(px(MODIFIED)).flex_none()).text_color(k.soft).child(when(r.modified)))
-                .child(cut_off(div().w(px(wide)).flex_none()).pr(px(8.)).text_color(k.soft).child(kind))
-                .child(div().w(px(SIZE)).flex_none().text_color(k.soft).text_right().child(if r.dir { String::new() } else { size(r.size) }))
+                .when(!columns, |d| d.child(cut_off(div().w(px(MODIFIED)).flex_none()).text_color(k.soft).child(when(r.modified)))
+                .when(bin || found || broad, |d| d.child(cut_off(div().w(px(wide)).flex_none()).pr(px(8.)).text_color(k.soft).child(kind)))
+                .child(div().w(px(SIZE)).flex_none().text_color(k.soft).text_right().child(if r.dir { String::new() } else { size(r.size) })))
         };
         let press = cx.listener(move |s, e: &MouseDownEvent, w, cx| {
             s.on_item = true; // the list behind it hears of this press as well; stopping it here would stop dragging too
@@ -608,7 +625,7 @@ impl Shell {
             .on_mouse_down(MouseButton::Left, move |e, w, cx| press(e, w, cx))
             .on_mouse_down(MouseButton::Middle, move |e, w, cx| a(e, w, cx))
             .on_mouse_down(MouseButton::Right, move |e, w, cx| b(e, w, cx))
-            .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, cx| s.mouse_up(cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|s, _, w, cx| s.mouse_up(w, cx)))
             .on_mouse_up(MouseButton::Right, cx.listener(move |s, e: &MouseUpEvent, _, cx| {
                 cx.stop_propagation();
                 s.file_menu(Some(row2.clone()), e.position, cx);
@@ -738,7 +755,7 @@ impl Shell {
         let d = if tiles { d.vertical_scrollbar(&p.tiles) } else { d.vertical_scrollbar(&p.list) };
         d.seen()
     }
-    fn draw_pane(&self, p: &Pane, i: usize, cx: &Cx) -> impl IntoElement {
+    fn draw_pane(&self, p: &Pane, i: usize, aside: Option<AnyElement>, cx: &Cx) -> impl IntoElement {
         let k = c();
         let active = self.tab().focus == i;
         let two = self.tab().panes.len() == 2;
@@ -760,9 +777,19 @@ impl Shell {
         if p.path().is_empty() {
             return d.child(self.draw_home(p, cx));
         }
+        let listing = div().flex().flex_col().h_full().min_w_0().when(!p.tiled(), |d| d.child(self.draw_head(p, cx))).child(self.draw_list(p, active, cx));
+        let body = if p.in_columns() {
+            // the folder ahead comes last
+            let before = p.columns.len() - usize::from(p.ahead.is_some());
+            let mut all: Vec<AnyElement> = p.columns[..before].iter().map(|c| self.draw_column(c, cx)).collect();
+            all.push(listing.w(px(280.)).flex_none().border_color(k.line).map(|d| if rtl() { d.border_l_1() } else { d.border_r_1() }).into_any_element());
+            all.extend(p.columns[before..].iter().map(|c| self.draw_column(c, cx)));
+            row().id("strip").flex_1().min_w_0().h_full().items_stretch().overflow_x_scroll().track_scroll(&p.strip).children(all).into_any_element()
+        } else {
+            listing.flex_1().into_any_element()
+        };
         d.children(self.draw_notes(p, cx))
-            .when(!p.tiled(), |d| d.child(self.draw_head(p, cx)))
-            .child(self.draw_list(p, active, cx))
+            .child(row().flex_1().min_h_0().items_stretch().child(body).children(aside))
             .child(row().id("foot").role(Role::Status).aria_label(Self::foot(p)).h(px(28.)).flex_none().px(px(14.)).gap(px(16.)).border_t_1().border_color(k.line).text_size(px(12.)).text_color(k.soft).child(Self::foot(p)).when(!p.ids.is_empty(), |d| d.child(tf("{0} selected", &[&count(p.ids.len())]))).seen())
     }
 
@@ -873,6 +900,8 @@ const MODIFIED: f32 = 150.;
 const KIND: f32 = 90.;
 const PLACE: f32 = 230.;
 const SIZE: f32 = 84.;
+/// Narrower than this, a list does without the kind of its files.
+const SLIM: f32 = 560.;
 
 /// What a line needs to know about its pane.
 struct Path_ {
@@ -902,7 +931,9 @@ impl Render for Shell {
         if self.works.iter().any(|w| w.since.elapsed() < Duration::from_millis(400)) {
             window.request_animation_frame();
         }
-        let panes: Vec<_> = self.tab().panes.iter().enumerate().map(|(i, p)| self.draw_pane(p, i, cx).into_any_element()).collect();
+        let mut aside = (self.store.details && !self.pane().path().is_empty()).then(|| self.draw_details(cx));
+        let front = self.tab().focus;
+        let panes: Vec<_> = self.tab().panes.iter().enumerate().map(|(i, p)| self.draw_pane(p, i, if i == front { aside.take() } else { None }, cx).into_any_element()).collect();
         div()
             .id("vynk")
             .track_focus(&self.focus)
@@ -918,6 +949,7 @@ impl Render for Shell {
             .font_family("Segoe UI")
             .child(self.draw_tabs(cx))
             .child(row().flex_1().min_h_0().items_stretch().child(self.draw_side(cx)).child(row().flex_1().min_w_0().h_full().overflow_hidden().bg(k.panel).rounded_tl(px(10.)).children(panes)))
+            .children(self.peek.as_ref().map(|k| self.draw_peek(k, window, cx)))
             .child(self.draw_news(cx))
             .children(self.menu.as_ref().map(|m| self.draw_menu(m, cx)))
             .children(self.dialog.as_ref().map(|d| self.draw_dialog(d, cx)))
