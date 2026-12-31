@@ -41,8 +41,9 @@ VIAddVersionKey "LegalCopyright" ""
 
 !include giveback.nsh
 
-; A program that runs can't be replaced or deleted.
+; A program that runs can't be replaced or deleted. A virus scanner may hold it a little longer than it runs, so it gets 8 seconds.
 !macro CLOSED
+  StrCpy $1 0
   ${Do}
     ${IfNot} ${FileExists} "$INSTDIR\${PROGRAM}"
       ${Break}
@@ -52,6 +53,11 @@ VIAddVersionKey "LegalCopyright" ""
     ${IfNot} ${Errors}
       FileClose $0
       ${Break}
+    ${EndIf}
+    ${If} $1 < 32
+      IntOp $1 $1 + 1
+      Sleep 250
+      ${Continue}
     ${EndIf}
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${NAME} is open. Close it, then choose Retry." /SD IDCANCEL IDRETRY +3
       SetErrorLevel 2
