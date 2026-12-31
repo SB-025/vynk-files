@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::RwLock;
 
 use icu_plurals::{PluralCategory, PluralRules};
-use windows::Win32::Globalization::{GetDateFormatEx, GetNumberFormatEx, GetTimeFormatEx, GetUserDefaultUILanguage, LCIDToLocaleName, DATE_SHORTDATE, TIME_NOSECONDS};
+use windows::Win32::Globalization::{GetDateFormatEx, GetLocaleInfoEx, GetNumberFormatEx, GetTimeFormatEx, GetUserDefaultUILanguage, LCIDToLocaleName, LOCALE_SDECIMAL, DATE_SHORTDATE, TIME_NOSECONDS};
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::core::{HSTRING, PCWSTR};
@@ -161,15 +161,16 @@ pub fn told(text: &str) -> String {
 }
 
 pub fn count(n: usize) -> String {
-    let mut buf = [0u16; 64];
-    let len = unsafe { GetNumberFormatEx(PCWSTR(all().locale.as_ptr()), 0, &HSTRING::from(n.to_string()), None, Some(&mut buf)) };
-    let s = String::from_utf16_lossy(&buf[..(len.max(1) - 1) as usize]);
-    // Windows adds decimals
-    match s.rfind(['.', ',', '٫']) {
-        Some(i) if s[i..].chars().count() == 3 => s[..i].into(),
-        _ if s.is_empty() => n.to_string(),
-        _ => s,
+    let locale = PCWSTR(all().locale.as_ptr());
+    let (mut buf, mut sign) = ([0u16; 64], [0u16; 8]);
+    let (len, sign_len) = unsafe { (GetNumberFormatEx(locale, 0, &HSTRING::from(n.to_string()), None, Some(&mut buf)), GetLocaleInfoEx(locale, LOCALE_SDECIMAL, Some(&mut sign))) };
+    let text = |b: &[u16], len: i32| String::from_utf16_lossy(&b[..(len.max(1) - 1) as usize]);
+    let (s, sign) = (text(&buf, len), text(&sign, sign_len));
+    if s.is_empty() || sign.is_empty() {
+        return n.to_string();
     }
+    // Windows adds decimals, after a sign that differs: in Persian it is a stroke
+    s.rsplit_once(&sign).map_or(s.clone(), |(whole, _)| whole.into())
 }
 
 pub fn items(n: usize) -> String {
