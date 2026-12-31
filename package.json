@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",
+    "test:native": "node tests/native/run.mjs",
     "test:ui": "node tests/languages.mjs && node tests/ui/run.mjs",
     "dev:ui": "vite",
     "build:ui": "tsc --noEmit && vite build"
