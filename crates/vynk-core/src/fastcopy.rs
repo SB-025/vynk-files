@@ -161,6 +161,15 @@ fn takes(dest: &Path, plan: &Plan) -> bool {
 struct Shared {
     done: AtomicU64,
     stop: AtomicI32,
+    /// While `progress` is asked. It pauses the copy by not answering.
+    held: AtomicBool,
+}
+impl Shared {
+    fn wait(&self) {
+        while self.held.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
 }
 
 unsafe extern "system" fn moved(_: i64, now: i64, _: i64, _: i64, _: u32, _: LPPROGRESS_ROUTINE_CALLBACK_REASON, _: HANDLE, _: HANDLE, data: *const c_void) -> windows::Win32::Storage::FileSystem::COPYPROGRESSROUTINE_PROGRESS {
@@ -168,6 +177,7 @@ unsafe extern "system" fn moved(_: i64, now: i64, _: i64, _: i64, _: u32, _: LPP
     let (shared, before) = unsafe { &*data.cast::<(&Shared, AtomicU64)>() };
     let now = now as u64;
     shared.done.fetch_add(now.saturating_sub(before.swap(now, Ordering::Relaxed)), Ordering::Relaxed);
+    shared.wait();
     windows::Win32::Storage::FileSystem::COPYPROGRESSROUTINE_PROGRESS(u32::from(shared.stop.load(Ordering::Relaxed) != 0))
 }
 
@@ -203,7 +213,7 @@ pub fn copy(sources: &[PathBuf], dest: &Path, progress: Progress) -> Option<(Rep
         Ok(p) => p.filter(|p| takes(dest, p))?,
         Err(e) => return Some((Report::default(), Err(e))),
     };
-    let shared = Shared { done: AtomicU64::new(0), stop: AtomicI32::new(0) };
+    let shared = Shared { done: AtomicU64::new(0), stop: AtomicI32::new(0), held: AtomicBool::new(false) };
     let wrong: Mutex<Vec<(PathBuf, String)>> = Mutex::default();
     let mut lost: HashSet<&Path> = HashSet::new();
     for f in &plan.folders {
@@ -220,7 +230,11 @@ pub fn copy(sources: &[PathBuf], dest: &Path, progress: Progress) -> Option<(Rep
     }
     std::thread::scope(|s| {
         let work = || {
-            while shared.stop.load(Ordering::Relaxed) == 0 {
+            loop {
+                shared.wait();
+                if shared.stop.load(Ordering::Relaxed) != 0 {
+                    return;
+                }
                 let Some(f) = plan.files.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
                 let mut r = copy_one(f, &shared);
                 if r.as_ref().is_err_and(|e| e.code() == ERROR_SHARING_VIOLATION.to_hresult()) {
@@ -242,9 +256,11 @@ pub fn copy(sources: &[PathBuf], dest: &Path, progress: Progress) -> Option<(Rep
             watcher.unpark();
         });
         while !over.load(Ordering::Acquire) {
+            shared.held.store(true, Ordering::Release);
             if !progress(shared.done.load(Ordering::Relaxed), plan.total) {
                 shared.stop.store(1, Ordering::Relaxed);
             }
+            shared.held.store(false, Ordering::Release);
             std::thread::park_timeout(Duration::from_millis(50));
         }
     });
@@ -269,6 +285,31 @@ mod tests {
     use crate::ops::{Transfer, Ui, transfer};
     use std::fs;
     use std::time::Instant;
+
+    #[test]
+    fn waits_while_it_is_paused() {
+        let d = tempfile::tempdir().unwrap();
+        let (from, to) = (d.path().join("many"), d.path().join("to"));
+        fs::create_dir_all(&from).unwrap();
+        fs::create_dir(&to).unwrap();
+        (0..3000).for_each(|i| fs::write(from.join(format!("{i}.txt")), "x".repeat(2000)).unwrap());
+        let there = || fs::read_dir(to.join("many")).map_or(0, Iterator::count);
+        let mut seen = None;
+        let (_, ok) = copy(&[from], &to, &mut |done, total| {
+            if seen.is_none() && done > 0 && done < total {
+                std::thread::sleep(Duration::from_millis(300)); // what was begun is finished
+                let before = there();
+                std::thread::sleep(Duration::from_millis(500));
+                seen = Some((before, there()));
+            }
+            true
+        })
+        .unwrap();
+        ok.unwrap();
+        let (before, after) = seen.expect("it was paused in the middle");
+        assert!(before == after && before < 3000, "{before} {after}");
+        assert_eq!(there(), 3000);
+    }
 
     #[test]
     fn copies_it_all_and_never_over_anything() {

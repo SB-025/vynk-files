@@ -1,5 +1,5 @@
 //! Opening folders with VynK Files instead of File Explorer, for this user only. What was set before is put back when it is turned off.
-//! The installer's own clean-up (`src-tauri/uninstall.nsh`) removes the same keys: without the program folders would not open any more.
+//! The installer's own clean-up (`installer/giveback.nsh`) removes the same keys: without the program folders would not open any more.
 
 use std::path::Path;
 
