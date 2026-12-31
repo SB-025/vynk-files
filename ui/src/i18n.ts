@@ -1,17 +1,32 @@
 /** The languages. English is in the code itself; the others are found by the English text in languages/*.json. */
-export const languages: Record<string, string> = {
-  en: "English", ar: "العربية", de: "Deutsch", es: "Español", fr: "Français", hi: "हिन्दी", it: "Italiano", ja: "日本語", pt: "Português (Brasil)", ru: "Русский", zh: "简体中文",
+const names: Record<string, string> = {
+  en: "English", "en-US": "English (United States)", af: "Afrikaans", ar: "العربية", be: "Беларуская", bg: "Български", ca: "Català", cs: "Čeština", da: "Dansk", de: "Deutsch", el: "Ελληνικά",
+  es: "Español", "es-419": "Español (Latinoamérica)", fa: "فارسی", fi: "Suomi", fil: "Filipino", fr: "Français", he: "עברית", hi: "हिन्दी", hr: "Hrvatski", hu: "Magyar", hy: "Հայերեն", id: "Bahasa Indonesia",
+  it: "Italiano", ja: "日本語", ka: "ქართული", km: "ខ្មែរ", ko: "한국어", lt: "Lietuvių", lv: "Latviešu", ms: "Bahasa Melayu", nb: "Norsk bokmål", nl: "Nederlands", pl: "Polski", pt: "Português (Brasil)", "pt-PT": "Português (Portugal)",
+  ro: "Română", ru: "Русский", sk: "Slovenčina", sq: "Shqip", sr: "Српски", sv: "Svenska", ta: "தமிழ்", th: "ไทย", tr: "Türkçe", uk: "Українська", vi: "Tiếng Việt", zh: "简体中文", "zh-Hant": "繁體中文",
 };
 const files = import.meta.glob<Record<string, string>>("./languages/*.json", { import: "default" });
+/** Those that are translated. */
+export const languages = Object.fromEntries(Object.entries(names).filter(([l]) => l === "en" || `./languages/${l}.json` in files));
 
 /** What the user chose; "" is the language of Windows. */
 export const savedLanguage = () => localStorage.getItem("language") ?? "";
-const own = navigator.language.split("-")[0];
+/** The language that fits what Windows says, such as "es-MX" or "zh-TW". */
+function fitting(tag: string): string {
+  const [base, ...rest] = tag.split("-");
+  if (base === "zh") return /^(Hant|TW|HK|MO)$/.test(rest.find((r) => r !== "Hans") ?? "") && !rest.includes("Hans") ? "zh-Hant" : "zh";
+  if (base === "es") return rest.length && !["ES", "GQ"].includes(rest.at(-1)!) ? "es-419" : "es";
+  if (base === "pt") return rest.length && rest.at(-1) !== "BR" ? "pt-PT" : "pt";
+  if (base === "no" || base === "nn") return "nb";
+  if (base === "tl") return "fil";
+  return tag in languages ? tag : base;
+}
+const own = fitting(navigator.language);
 export const language = [savedLanguage(), own].find((l) => l in languages) ?? "en";
 /** For dates and numbers: as Windows has them, unless another language was chosen. */
 export const locale = language === own ? undefined : language;
 
-export const rtl = language === "ar";
+export const rtl = ["ar", "fa", "he"].includes(language);
 
 let words: Record<string, string> = {};
 /** Before anything is drawn: texts are looked up while the other modules load. */
@@ -46,7 +61,7 @@ let shapes: [RegExp, string][] | undefined;
 /** What the engine says, which is always English: found by its shape. */
 export function told(what: unknown): string {
   const text = String(what);
-  if (language === "en") return text;
+  if (language.startsWith("en")) return words[text] ?? text;
   if (words[text]) return words[text];
   const some = /^(\d+) items?$/.exec(text);
   if (some) return tn(Number(some[1]), "{0} item", "{0} items");

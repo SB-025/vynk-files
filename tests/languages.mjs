@@ -31,10 +31,11 @@ if (process.argv[2] === "list") {
 const gaps = (s) => (s.match(/\{\w+\}|#/g) ?? []).sort().join();
 const files = fs.readdirSync(`${dir}/languages`).filter((f) => f.endsWith(".json"));
 for (const f of files) {
-  const l = f.slice(0, 2);
+  const l = f.slice(0, -5);
   const words = JSON.parse(fs.readFileSync(`${dir}/languages/${f}`, "utf8"));
   const forms = new Intl.PluralRules(l).resolvedOptions().pluralCategories.length;
-  for (const s of texts) if (!words[s]) wrong(l, "lacks:", s);
+  // this one has only what is written in another way
+  if (l !== "en-US") for (const s of texts) if (!words[s]) wrong(l, "lacks:", s);
   for (const [s, w] of Object.entries(words)) {
     if (!texts.has(s)) wrong(l, "has too much:", s);
     const all = w.split("|");

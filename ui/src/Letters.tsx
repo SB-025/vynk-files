@@ -2,7 +2,7 @@ import { language } from "./i18n";
 import type { CSSProperties } from "react";
 
 /** Their letters are written as one: a word arrives as a whole. */
-const joined = new Set(["ar", "hi"]);
+const joined = new Set(["ar", "fa", "hi", "km", "ta", "th"]);
 
 /** Text whose letters arrive one after another, from thin to bold. Readers get it from the label of what it is in. */
 export function Letters({ text }: { text: string }) {
