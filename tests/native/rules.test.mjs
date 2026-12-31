@@ -1,0 +1,60 @@
+import fs from "node:fs";
+import { run } from "./lib.mjs";
+
+run("rules", (h) => {
+  for (const n of ["bill.pdf", "trip.jpg", "notes.txt", "half.pdf.crdownload"]) fs.writeFileSync(`${h}/Downloads/${n}`, n);
+  fs.mkdirSync(`${h}/Documents/Bills`);
+  fs.writeFileSync(`${h}/Documents/Bills/bill.pdf`, "the old one");
+}, async (t) => {
+  const { home, ok, until, names, toast, open, press, key, has, gone, value, choose, write, entry, bare, texts, find } = t;
+  const win = (s) => `${home}/${s}`.replaceAll("/", "\\");
+  const there = (s) => fs.existsSync(`${home}/${s}`);
+  const note = async () => (await texts("status")).join(" ");
+  await open(win("Downloads"));
+  await entry("Folder rules");
+  await press("New rule…");
+  await until(() => has("Look after this folder"));
+  ok("the open folder is filled in", String(await value("Look after this folder")).endsWith("Downloads"), await value("Look after this folder"));
+  await write("Name of the rule", "Bills");
+  await press("Save the rule");
+  ok("an unfinished rule is refused", await until(async () => /still empty/.test(await note())), await note());
+  await write("Text", "pdf");
+  await write("Move to", win("Documents/Bills"));
+  await t.shot("rule");
+  await press("Save the rule");
+  await until(() => has("New rule…"));
+  await press("New rule…");
+  await write("Name of the rule", "Pictures");
+  await choose("Condition", "Kind is");
+  await choose("Kind", "Pictures");
+  await choose("How to sort", "Into a folder for each year");
+  await write("Move to", win("Pictures"));
+  await press("Save the rule");
+  ok("two rules", await until(async () => (await has("By itself: Bills")) && (await has("By itself: Pictures"))));
+  ok("nothing happens by itself", there("Downloads/bill.pdf") && there("Downloads/trip.jpg"));
+  await press("See what would happen");
+  ok("shows what would happen", await until(() => has("Do it: 2 items")));
+  await t.shot("rules");
+  ok("and still nothing is done", there("Downloads/bill.pdf"));
+  await press("Do it: 2 items");
+  const year = new Date().getFullYear();
+  ok("sorted", await until(() => there("Documents/Bills/bill (2).pdf") && there(`Pictures/${year}/trip.jpg`)), await toast());
+  ok("nothing was replaced", fs.readFileSync(`${home}/Documents/Bills/bill.pdf`, "utf8") === "the old one");
+  ok("the rest stays", there("Downloads/notes.txt") && there("Downloads/half.pdf.crdownload"));
+  await press("Close");
+  await gone("New rule…");
+  await key("ctrl-z");
+  ok("undone", await until(() => there("Downloads/bill.pdf") && there("Downloads/trip.jpg")), await toast());
+
+  // by itself
+  await bare("Rules for this folder…");
+  await press("By itself: Bills");
+  await until(async () => (await find(t.label("By itself: Bills")))[0]?.checked);
+  await press("Close");
+  await t.wait(3500);
+  ok("a file that was put back is left alone", there("Downloads/bill.pdf"));
+  fs.writeFileSync(`${home}/Downloads/new.pdf`, "new");
+  ok("a new file is sorted by itself", await until(() => there("Documents/Bills/new.pdf")));
+  ok("and it is said", await until(async () => /rules sorted 1 item/.test(await toast())), await toast());
+  ok("the list follows", await until(async () => !(await names()).includes("new.pdf")));
+});

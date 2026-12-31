@@ -43,6 +43,9 @@ pub const ALL: &[(&str, &str, &[&str])] = &[
     ("hidden", "Show or hide hidden items", &["Ctrl+H"]),
 ];
 
+pub fn name_of(c: &str) -> String {
+    ALL.iter().find(|a| a.0 == c).map(|a| t(a.1)).unwrap_or_default()
+}
 pub fn keys_of(chosen: &Chosen, c: &str) -> Vec<String> {
     match chosen.get(c) {
         Some(k) => k.clone(),

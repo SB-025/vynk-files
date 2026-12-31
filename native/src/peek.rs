@@ -16,7 +16,7 @@ use vynk_core::{away, details, preview};
 
 use crate::draw::{Seen, button, cross, cut_off, link, row};
 use crate::engine::{self, Res, engine};
-use crate::look::{c, file_icon, icon};
+use crate::look::{face, c, file_icon, icon};
 use crate::paths::ext;
 use crate::shell::*;
 use crate::words::{count, items, size, t, tf, tn, when};
@@ -236,7 +236,7 @@ impl Shell {
             .gap(px(12.))
             .border_b_1()
             .border_color(col.line)
-            .child(cut_off(div()).font_weight(FontWeight::SEMIBOLD).child(r.name.clone()))
+            .child(cut_off(div()).font_weight(FontWeight::SEMIBOLD).child(face(r.name.clone())))
             .child(div().flex_1().whitespace_nowrap().text_color(col.soft).child(about))
             .child(button("open-peeked", t("Open"), false).press(cx.listener(|s, _, w, cx| if let Some(r) = s.pane().focused() { s.open_row(&r, w, cx) })))
             .child(cross("close-peek", t("Close (Space)")).press(cx.listener(|s, _, w, cx| s.close_peek(w, cx))));
@@ -246,7 +246,7 @@ impl Shell {
             Content::Text { lines, more, list } => {
                 let (l, more) = (lines.clone(), *more);
                 if lines.is_empty() {
-                    stage().text_color(col.soft).child(t("This file is empty.")).into_any_element()
+                    stage().text_color(col.soft).child(face(t("This file is empty."))).into_any_element()
                 } else {
                     let all = l.iter().take(400).map(|x| x.as_ref()).collect::<Vec<_>>().join("\n");
                     let n = l.len();
@@ -262,7 +262,7 @@ impl Shell {
                         .text_size(px(13.))
                         .child(list_of(list, move |i| {
                             let d = div().w_full().min_h(px(18.)).child(l[i].clone());
-                            if more && i + 1 == n { d.child(div().mt(px(14.)).text_color(c().soft).child(t("\n\n… Only the beginning is shown.").trim().to_string())) } else { d }.into_any_element()
+                            if more && i + 1 == n { d.child(div().mt(px(14.)).text_color(c().soft).child(face(t("\n\n… Only the beginning is shown.").trim().to_string()))) } else { d }.into_any_element()
                         }))
                         .vertical_scrollbar(list)
                         .seen()
@@ -293,7 +293,7 @@ impl Shell {
                                 cx.notify();
                             })))
                             .child(track(part, cx))
-                            .child(div().id("clock").role(Role::Timer).aria_label(format!("{} / {}", clock(at), clock(all))).text_color(col.soft).child(format!("{} / {}", clock(at), clock(all))).seen()),
+                            .child(div().id("clock").role(Role::Timer).aria_label(format!("{} / {}", clock(at), clock(all))).text_color(col.soft).child(face(format!("{} / {}", clock(at), clock(all)))).seen()),
                     )
                     .into_any_element()
             }
@@ -302,7 +302,7 @@ impl Shell {
                     Some(i) => img(i.clone()).size(px(96.)).into_any_element(),
                     None => file_icon(&r.name, r.dir, 96.).into_any_element(),
                 })
-                .when(!r.dir, |d| d.child(div().text_color(col.soft).child(t("There's no preview for this kind of file."))))
+                .when(!r.dir, |d| d.child(div().text_color(col.soft).child(face(t("There's no preview for this kind of file.")))))
                 .into_any_element(),
         };
         let room = window.viewport_size();
@@ -382,7 +382,7 @@ impl Shell {
         let (n, one, path, plain) = (p.ids.len(), p.one(), p.path().to_string(), p.away() && !p.is_bin());
         let side = div().id("details").role(Role::Complementary).aria_label(t("Details")).w(px(248.)).flex_none().h_full().p(px(16.)).overflow_y_scroll().border_l_1().border_color(k.line);
         if n == 0 {
-            return side.text_color(k.soft).child(t("Choose a file to see more about it.")).into_any_element();
+            return side.text_color(k.soft).child(face(t("Choose a file to see more about it."))).into_any_element();
         }
         let mut facts: Vec<(String, AnyElement)> = Vec::new();
         let text = |s: String| div().id(SharedString::from(s.clone())).role(Role::Label).aria_label(s.clone()).child(s).seen();
@@ -413,8 +413,8 @@ impl Shell {
         let name = one.as_ref().map_or_else(|| items(n), |r| r.name.clone());
         let picture = one.map(|r| div().h(px(180.)).flex().items_center().justify_center().child(self.big(&path, plain, &r)));
         side.children(picture)
-            .child(div().my(px(10.)).font_weight(FontWeight::SEMIBOLD).child(name))
-            .children(facts.into_iter().map(|(n, v)| div().mt(px(8.)).child(div().text_size(px(11.)).text_color(k.soft).child(n)).child(v)))
+            .child(div().my(px(10.)).font_weight(FontWeight::SEMIBOLD).child(face(name)))
+            .children(facts.into_iter().map(|(n, v)| div().mt(px(8.)).child(div().text_size(px(11.)).text_color(k.soft).child(face(n))).child(v)))
             .into_any_element()
     }
 }

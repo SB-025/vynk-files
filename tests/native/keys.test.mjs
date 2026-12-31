@@ -1,0 +1,53 @@
+import fs from "node:fs";
+import { run } from "./lib.mjs";
+
+run("keys", (h) => {
+  for (const n of ["a.txt", "b.txt"]) fs.writeFileSync(`${h}/Documents/${n}`, n);
+}, async (t) => {
+  const { home, ok, until, open, key, press, click, has, value, texts, find, list, gone } = t;
+  const tabs = async () => (await find("role:tab")).length;
+  const note = async () => (await texts("status")).join(" ");
+  const settings = async () => {
+    await key("ctrl-,");
+    await t.reach("Change…");
+    await until(() => has("Keys for New tab"));
+  };
+  await open(`${home}/Documents`);
+  await settings();
+  await t.shot("keys");
+  await press("Keys for New tab");
+  await key("x");
+  ok("a letter alone is refused", await until(async () => /Letters alone/.test(await note())), await note());
+  await key("ctrl-shift-k");
+  ok("other keys are taken", await until(async () => (await value("Keys for New tab")) === "Ctrl+Shift+K"), await value("Keys for New tab"));
+  await t.reach("Keys for Rename");
+  await key("ctrl-d");
+  ok("who had them loses them", await until(async () => /Make a copy here/.test(await note())), await note());
+  await key("escape");
+  await gone("Keys for Rename");
+  await key("ctrl-t");
+  await t.wait(300);
+  ok("the old keys do nothing", (await tabs()) === 1);
+  await key("ctrl-shift-k");
+  ok("the new ones work", await until(async () => (await tabs()) === 2));
+  await key("ctrl-w");
+  await until(async () => (await tabs()) === 1);
+  await click("a.txt");
+  await key("ctrl-d");
+  ok("in a folder too", await until(() => has("New name")));
+  await key("escape");
+  await key("ctrl-2");
+  await t.wait(200);
+  ok("keys for the views", (await t.rows()).every((r) => r.bounds.height > 100));
+  await key("ctrl-1");
+  await t.stop();
+  await t.start();
+  await list("a.txt", "b.txt");
+  await key("ctrl-shift-k");
+  ok("kept", await until(async () => (await tabs()) === 2));
+  await settings();
+  await t.reach("All as at first").catch(() => press("All as at first"));
+  await key("escape");
+  await key("ctrl-t");
+  ok("as at first again", await until(async () => (await tabs()) === 3));
+});

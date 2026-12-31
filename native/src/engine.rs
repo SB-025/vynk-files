@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::UnboundedSender;
+use gpui_kit::{Image, ImageFormat};
 use parking_lot::Mutex;
 use vynk_core::archive::{self, ZipError};
 use vynk_core::ask::Ask;
@@ -13,7 +14,8 @@ use vynk_core::away::{self, Act};
 use vynk_core::brain::Helper;
 use vynk_core::entry::Entry;
 use vynk_core::index::Index;
-use vynk_core::library::Library;
+use vynk_core::library::{Library, Version};
+use vynk_core::nearby::{self, Nearby, Question};
 use vynk_core::ops::{self, OpError, Transfer, Ui};
 use vynk_core::places::{self, Drive, Place};
 use vynk_core::rules::Rules;
@@ -21,11 +23,12 @@ use vynk_core::search::Scope;
 use vynk_core::session::{Finder, Session, Status};
 use vynk_core::undo::{History, Kind, Report};
 use vynk_core::view::ViewSpec;
-use vynk_core::{bin, clipboard, convert as convert_file, iso, packed, paths, phone, preview, remote, shell, tags};
+use vynk_core::{bin, clipboard, convert as convert_file, iso, packed, paths, phone, preview, remote, renames, shell, tags, takeover};
 
 pub type Res<T> = Result<T, String>;
 
-/// What the window hears from here.
+/// What the windows hear from here.
+#[derive(Clone)]
 pub enum News {
     Status(Status),
     Step { job: u32, done: u64, total: u64 },
@@ -34,7 +37,16 @@ pub enum News {
     /// A file from an archive or a server was saved in another program: number, name, and whether it is from an archive.
     Saved(u32, String, bool),
     /// The picture that was asked for by this name; none when the file has none.
-    Picture(String, Option<Vec<u8>>),
+    Picture(String, Option<Arc<Image>>),
+    /// Another PC wants something; `answer` is waited for by this number.
+    Asks(u32, Question),
+    /// Files come from another PC.
+    Arriving(u32, String),
+    /// A question or arriving files of this number are over.
+    Over(u32),
+    Arrived { from: String, items: usize, folder: Option<PathBuf>, problem: Option<String> },
+    /// The program was started once more, for this folder or for none.
+    Open(String),
 }
 
 pub struct Outcome {
@@ -62,7 +74,10 @@ pub struct Hit {
 }
 
 pub struct Engine {
-    news: UnboundedSender<News>,
+    pub news: UnboundedSender<News>,
+    pub nearby: Arc<Nearby>,
+    /// Who waits for the answer to a question of another PC.
+    asked: Mutex<HashMap<u32, std::sync::mpsc::Sender<bool>>>,
     tabs: Mutex<HashMap<u32, Arc<Session>>>,
     history: History,
     names: Arc<Index>,
@@ -108,7 +123,7 @@ pub fn data_dir() -> PathBuf {
 
 const PACKED: &str = "This works only with files on this PC. Copy them out first.";
 
-fn or_cancelled<T>(r: Result<T, OpError>) -> Res<Option<T>> {
+pub fn or_cancelled<T>(r: Result<T, OpError>) -> Res<Option<T>> {
     match r {
         Ok(v) => Ok(Some(v)),
         Err(OpError::Cancelled) => Ok(None),
@@ -169,7 +184,9 @@ impl Engine {
             Some(p) => (vec![p], Vec::new()),
             None => (places::drives().into_iter().filter(|d| d.kind == "disk").map(|d| d.path).collect(), std::env::var_os("SystemRoot").map(PathBuf::from).into_iter().collect()),
         };
-        let e = Self { news, tabs: Mutex::default(), history: History::default(), names: Index::start(roots, left_out), library, rules: Rules::read(dir.join("rules.json")), jobs: Mutex::default() };
+        let arrivals = places::places().into_iter().find(|p| p.kind == "downloads").map(|p| p.path).unwrap_or_default();
+        let nearby = Nearby::start(dir.join("nearby.json"), arrivals, Arc::new(Door));
+        let e = Self { news, nearby, asked: Mutex::default(), tabs: Mutex::default(), history: History::default(), names: Index::start(roots, left_out), library, rules: Rules::read(dir.join("rules.json")), jobs: Mutex::default() };
         if ENGINE.set(e).is_err() {
             return;
         }
@@ -197,7 +214,7 @@ impl Engine {
         });
     }
 
-    fn tell(&self, what: News) {
+    pub fn tell(&self, what: News) {
         let _ = self.news.unbounded_send(what); // the window may be gone
     }
 
@@ -554,6 +571,141 @@ impl Engine {
     }
 }
 
+impl Engine {
+    // -------------------------------------------------------------- the tools
+    pub fn plan_names(&self, s: &Session, ids: &[u32], rule: &renames::Rule) -> Res<Vec<renames::Plan>> {
+        Ok(renames::plan(&in_order(s, ids)?, rule))
+    }
+    pub fn rename_all(&self, s: &Session, ids: Vec<u32>, rule: &renames::Rule, ui: Ui) -> Res<Outcome> {
+        let _busy = Busy::new();
+        let items = in_order(s, &ids)?;
+        let r = self.finish(Kind::Rename, renames::rename(&items, rule, ui));
+        let plan = renames::plan(&items, rule);
+        for (id, (path, _)) in s.resync(ids, None).ids.into_iter().zip(&items) {
+            if std::fs::symlink_metadata(paths::verbatim(path)).is_err()
+                && let Some(p) = plan.iter().find(|p| path.file_name().is_some_and(|n| n.to_string_lossy() == p.old))
+            {
+                s.renamed(id, &p.new);
+            }
+        }
+        s.refresh();
+        r
+    }
+    /// Earlier versions of a file, or without one, the files that are gone from the open folder.
+    pub fn versions(&self, s: &Session, id: Option<u32>) -> Res<Vec<Version>> {
+        let l = self.library.clone()?;
+        match id {
+            Some(id) => Ok(l.versions(&chosen(s, &[id])?.remove(0))),
+            None => Ok(l.deleted(&open_dir(s)?)),
+        }
+    }
+    /// Puts an earlier version beside the file. Returns its name.
+    pub fn bring_back(&self, s: &Session, version: i64) -> Res<String> {
+        let _busy = Busy::new();
+        let path = self.library.clone()?.bring_back(version)?;
+        s.refresh();
+        Ok(path.file_name().unwrap_or_default().to_string_lossy().into_owned())
+    }
+    /// Moves the chosen copies to the Recycle Bin. At least one of each stays.
+    pub fn recycle_twins(&self, groups: &[vynk_core::disk::Twins], ids: &[u32], ui: Ui) -> Res<Outcome> {
+        let _busy = Busy::new();
+        let items = vynk_core::disk::spare(groups, ids)?;
+        let r = self.finish(Kind::Recycle, ops::recycle(&items, ui));
+        self.refresh_all();
+        r
+    }
+
+    // -------------------------------------------------------------- other PCs
+    pub fn answer(&self, id: u32, yes: bool) {
+        if let Some(tx) = self.asked.lock().remove(&id) {
+            let _ = tx.send(yes);
+        }
+    }
+    pub fn send_near(&self, items: Vec<PathBuf>, to: &str, step: Step) -> Res<bool> {
+        let _busy = Busy::new();
+        let items = away::real(items, &mut |a, b| step(a, b)).map_err(|e| e.to_string())?;
+        or_cancelled(self.nearby.send(to, &items, &mut |a, b| step(a, b))).map(|r| r == Some(true))
+    }
+}
+
+/// The open folder, when it is one on this PC.
+fn open_dir(s: &Session) -> Res<PathBuf> {
+    let dir = s.folder().ok_or("These are search results. Open a folder to put something in it.")?;
+    if away::is_place(&dir) { Err(PACKED.into()) } else { Ok(dir) }
+}
+
+/// Whether folders open with VynK Files, after changing that if asked to.
+pub fn takes_over(on: Option<bool>) -> Res<bool> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    if let Some(on) = on {
+        // a program that is only tried out would leave folders that don't open
+        if on && (cfg!(debug_assertions) || places::practice().is_some() || !exe.with_file_name("uninstall.exe").is_file()) {
+            return Err("This works only once VynK Files is installed with its installer.".into());
+        }
+        takeover::set(&exe, on)?;
+    }
+    Ok(takeover::on(&exe))
+}
+
+/// The chosen items in the order they are shown, and whether each is a folder.
+fn in_order(s: &Session, ids: &[u32]) -> Res<Vec<(PathBuf, bool)>> {
+    let ids = s.resync(ids.to_vec(), None).ids;
+    Ok(chosen(s, &ids)?.into_iter().map(|p| (p.is_dir(), p)).map(|(d, p)| (p, d)).collect())
+}
+
+/// Between the part that talks to other PCs and the windows.
+struct Door;
+/// Shows that files are arriving, until it is dropped.
+struct Arriving {
+    id: u32,
+    stop: Arc<AtomicBool>,
+    last: Instant,
+    _busy: Busy,
+}
+impl Drop for Arriving {
+    fn drop(&mut self) {
+        engine().jobs.lock().remove(&self.id);
+        engine().tell(News::Over(self.id));
+    }
+}
+impl nearby::Host for Door {
+    fn ask(&self, question: Question) -> bool {
+        let (id, (tx, rx)) = (number(), std::sync::mpsc::channel());
+        engine().asked.lock().insert(id, tx);
+        engine().tell(News::Asks(id, question));
+        let r = rx.recv_timeout(Duration::from_secs(115)).unwrap_or(false);
+        engine().asked.lock().remove(&id);
+        engine().tell(News::Over(id));
+        r
+    }
+    fn receiving(&self, from: &str) -> Box<dyn FnMut(u64, u64) -> bool> {
+        let id = number();
+        let stop = engine().jobs.lock().entry(id).or_default().clone();
+        engine().tell(News::Arriving(id, from.into()));
+        let mut a = Arriving { id, stop, last: Instant::now(), _busy: Busy::new() };
+        Box::new(move |done, total| {
+            if a.last.elapsed() > Duration::from_millis(120) {
+                a.last = Instant::now();
+                engine().tell(News::Step { job: a.id, done, total });
+            }
+            !a.stop.load(Ordering::Relaxed)
+        })
+    }
+    fn received(&self, from: &str, result: Result<Vec<PathBuf>, OpError>) {
+        let from = from.to_string();
+        engine().tell(match result {
+            Ok(made) => {
+                let (items, folder) = (made.len(), made.first().and_then(|p| p.parent()).map(PathBuf::from));
+                engine().history.add(Kind::Made, made.into_iter().map(|p| (p.clone(), p)).collect());
+                engine().refresh_all();
+                News::Arrived { from, items, folder, problem: None }
+            }
+            Err(OpError::Cancelled) => return,
+            Err(e) => News::Arrived { from, items: 0, folder: None, problem: Some(e.to_string()) },
+        });
+    }
+}
+
 // ------------------------------------------------------------------ pictures
 type Wanted = (String, PathBuf, i32, bool);
 static WANTED: Mutex<Vec<Wanted>> = Mutex::new(Vec::new());
@@ -577,6 +729,6 @@ fn draw_all() {
                 }
             }
         };
-        engine().tell(News::Picture(key, preview::picture(&path, size, icon).ok()));
+        engine().tell(News::Picture(key, preview::picture(&path, size, icon).ok().map(|b| Arc::new(Image::from_bytes(ImageFormat::Png, b)))));
     }
 }

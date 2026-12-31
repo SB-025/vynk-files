@@ -94,7 +94,7 @@ pub struct Device {
     pub address: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct State {
     pub on: bool,
     pub name: String,

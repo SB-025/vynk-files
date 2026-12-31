@@ -10,7 +10,7 @@ use vynk_core::view::{GroupBy, ViewSpec};
 
 use crate::draw::{Seen, cut_off, row};
 use crate::engine::{self, engine};
-use crate::look::{c, file_icon, icon};
+use crate::look::{face, c, file_icon, icon};
 use crate::paths::*;
 use crate::shell::*;
 use crate::words::{rtl, t};
@@ -108,7 +108,7 @@ impl Shell {
                     .when(!on, |d| d.hover(|d| d.bg(c().hover)))
                     .when(r.hidden, |d| d.opacity(0.6))
                     .child(file_icon(&r.name, dir, 18.))
-                    .child(cut_off(div().flex_1()).child(r.name.clone()))
+                    .child(cut_off(div().flex_1()).child(face(r.name.clone())))
                     .when(dir, |d| d.child(icon("chevron-right", 13., k.soft)))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         if dir {
@@ -122,7 +122,7 @@ impl Shell {
         }))
         .track_scroll(&col.list)
         .size_full();
-        let empty = (!s.loading && s.count == 0).then(|| div().absolute().inset_0().flex().items_center().justify_center().text_color(k.soft).child(t(if s.error.is_some() { "This folder can’t be read." } else { "Empty" })));
+        let empty = (!s.loading && s.count == 0).then(|| div().absolute().inset_0().flex().items_center().justify_center().text_color(k.soft).child(face(t(if s.error.is_some() { "This folder can’t be read." } else { "Empty" }))));
         let d = div().id(("column-box", col.id as usize)).role(Role::Group).aria_label(title(&col.path)).relative().w(px(220.)).flex_none().h_full().p(px(4.)).border_color(k.line).map(|d| if rtl() { d.border_l_1() } else { d.border_r_1() }).child(list).children(empty);
         self.takes(d, &col.path, cx).vertical_scrollbar(&col.list).seen()
     }

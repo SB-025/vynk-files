@@ -5,8 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use futures::StreamExt;
-use futures::channel::{mpsc::UnboundedReceiver, oneshot};
+use futures::channel::oneshot;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::VirtualListScrollHandle;
 use gpui_kit::prelude::*;
@@ -20,7 +19,6 @@ use vynk_core::{ask::Ask as Query, shell as windows_shell, tags};
 use crate::engine::{self, Hit, Home, News, Outcome, Res, Step, engine};
 use crate::keys;
 use crate::lines::Lines;
-use crate::look;
 use crate::paths::*;
 use crate::store::{Kept, Smart, Store};
 use crate::words::{count, items, t, told, tf, tn};
@@ -281,27 +279,38 @@ pub struct Shell {
     /// Whether the press that is going on is on an item, and not on the empty place of the list.
     pub on_item: bool,
     /// What was pressed before.
-    last: (u32, u32),
+    last: Option<(u32, u32)>,
     pub window: isize,
     pub sidebar: ScrollHandle,
     pub peek: Option<crate::peek::Peek>,
     pub facts: Facts,
     /// How far jobs without a bar of their own are.
     pub steps: HashMap<u32, u64>,
+    pub sheet: Option<crate::sheets::Open>,
+    /// How smart search and file history are doing.
+    pub info: Option<vynk_core::library::Info>,
+    /// Counts the changes of the library\'s settings: what was asked before one is out of date.
+    pub wished: u32,
+    /// What other PCs ask.
+    pub asked: Vec<(u32, vynk_core::nearby::Question)>,
+    /// The tab that is being dragged.
+    pub pulled: Option<u32>,
+    /// The folder that dragged files would go to, and whether they come from here.
+    pub over: Option<(String, bool)>,
+    _watch: Vec<Subscription>,
+}
+impl Drop for Shell {
+    fn drop(&mut self) {
+        let ids: Vec<u32> = self.tabs.iter().flat_map(|t| &t.panes).map(|p| p.id).collect();
+        std::thread::spawn(move || ids.into_iter().for_each(|p| engine().close(p)));
+    }
 }
 
 impl Shell {
-    pub fn new(first: Vec<String>, store: Store, mut news: UnboundedReceiver<News>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// A window with these tabs; without any, with those of the last time.
+    pub fn new(tabs: Option<Vec<Kept>>, first: Vec<String>, store: Store, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        cx.spawn_in(window, async move |this, cx| {
-            while let Some(n) = news.next().await {
-                if this.update_in(cx, |s, w, cx| s.heard(n, w, cx)).is_err() {
-                    return;
-                }
-            }
-        })
-        .detach();
         let mut me = Self {
             tabs: Vec::new(),
             active: 0,
@@ -322,17 +331,41 @@ impl Shell {
             typed: (String::new(), Instant::now()),
             press: None,
             on_item: false,
-            last: (0, 0),
+            last: None,
             window: handle(window),
             sidebar: ScrollHandle::new(),
             peek: None,
             facts: Facts::default(),
             steps: HashMap::new(),
+            sheet: None,
+            info: None,
+            wished: 0,
+            asked: Vec::new(),
+            pulled: None,
+            over: None,
+            _watch: vec![
+                // another window may have changed what was chosen, and a USB stick may have come or gone
+                cx.observe_window_activation(window, |s, w, cx| if w.is_window_active() {
+                    s.store.sync();
+                    s.wear(w, cx);
+                    s.load_home(w, cx);
+                    cx.notify();
+                }),
+                cx.observe_window_appearance(window, |s, w, cx| s.wear(w, cx)),
+                // what had the keyboard is gone from the window, such as a button that was pressed: the shortcuts have to go on
+                cx.on_focus_lost(window, |s, w, cx| s.focus.focus(w, cx)),
+            ],
         };
+        me.wear(window, cx);
         let (kept, front) = (std::mem::take(&mut me.store.tabs), me.store.active);
-        if me.store.keep_tabs {
-            for k in kept.iter().filter(|k| !k.paths.is_empty()) {
-                me.add_tab(k.clone(), window, cx);
+        if let Some(tabs) = tabs {
+            for k in tabs {
+                me.add_tab(k, window, cx);
+            }
+        } else {
+            // pinned ones always come back
+            for k in kept.iter().filter(|k| !k.paths.is_empty() && (me.store.keep_tabs || k.pinned)).cloned().collect::<Vec<_>>() {
+                me.add_tab(k, window, cx);
             }
             me.active = front.min(me.tabs.len().saturating_sub(1));
             if !me.tabs.is_empty() {
@@ -360,11 +393,33 @@ impl Shell {
             }
         })
         .detach();
+        cx.spawn_in(window, async move |this, cx| {
+            // closely while something goes on or was just changed, else only now and then
+            let (mut tick, mut near, mut seen) = (0u32, 0u32, 0u32);
+            loop {
+                let on = this.update_in(cx, |s, w, cx| {
+                    if s.wished != seen || s.info.as_ref().is_some_and(|i| !i.doing.is_empty()) {
+                        (seen, near) = (s.wished, tick + 8);
+                    }
+                    tick += 1;
+                    // where it says whether files can be searched by what is in them
+                    let shown = matches!(s.sheet.as_ref().map(|o| &o.kind), Some(crate::sheets::Sheet::Settings { .. })) || s.tab().panes.iter().any(|p| p.path().is_empty() || p.searching());
+                    if shown && (tick <= near || w.is_window_active() && tick.is_multiple_of(8)) || s.info.is_none() {
+                        s.look_at_library(w, cx);
+                    }
+                });
+                if on.is_err() {
+                    return;
+                }
+                cx.background_executor().timer(Duration::from_millis(1200)).await;
+            }
+        })
+        .detach();
         me
     }
 
     fn may_close(&mut self, _: &mut Window, cx: &mut Context<Self>) -> bool {
-        if engine::busy() {
+        if engine::busy() && cx.windows().len() < 2 {
             self.dialog = Some(Dialog::Ask {
                 title: t("Still working on your files"),
                 text: t("If VynK Files closes now, a copy or move stops halfway and files may be incomplete."),
@@ -432,7 +487,7 @@ impl Shell {
         self.work(label, window, cx, f, move |s, r, _, cx| s.report(r, &what, cx));
     }
 
-    fn heard(&mut self, n: News, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn heard(&mut self, n: News, window: &mut Window, cx: &mut Context<Self>) {
         match n {
             News::Status(s) => {
                 if !self.column_changed(s.tab) {
@@ -452,7 +507,11 @@ impl Shell {
                 self.copies.push((copy, name, archive));
             }
             News::Picture(key, png) => {
-                let p = png.map_or(Picture::None, |b| Picture::There(Arc::new(Image::from_bytes(ImageFormat::Png, b))));
+                // asked for by another window
+                if !self.pictures.contains_key(&key) {
+                    return;
+                }
+                let p = png.map_or(Picture::None, Picture::There);
                 self.pictures.insert(key.clone(), p);
                 self.pictured.push_back(key);
                 if self.pictured.len() > 500
@@ -461,6 +520,25 @@ impl Shell {
                 {
                     i.remove_asset(cx);
                 }
+            }
+            News::Asks(id, q) => {
+                self.asked.push((id, q));
+                self.focus.focus(window, cx);
+                window.request_attention();
+            }
+            News::Arriving(job, from) => self.works.push(Work { job, label: tf("Receiving from {0}", &[&from]), done: 0, total: 0, stopping: false, since: Instant::now() }),
+            News::Over(id) => {
+                self.asked.retain(|q| q.0 != id);
+                self.works.retain(|w| w.job != id);
+            }
+            News::Arrived { problem: Some(p), .. } => self.say(p, false, cx),
+            News::Arrived { from, items: n, folder, .. } => self.say(tf("{0} from {1} arrived in {2}.", &[&items(n), &from, &title(&folder.unwrap_or_default().to_string_lossy())]), true, cx),
+            News::Open(path) => {
+                if !path.is_empty() {
+                    self.close_sheet(window, cx);
+                    self.open_tab(&path, window, cx);
+                }
+                window.activate_window();
             }
         }
         cx.notify();
@@ -645,8 +723,7 @@ impl Shell {
         p.tiles.scroll_to_item(0, ScrollStrategy::Top);
         let look = parse_search(&path).map(|(a, b)| (a.to_string(), b.to_string()));
         let text = look.as_ref().map_or(String::new(), |l| l.0.clone());
-        let base = look.as_ref().map_or(path.as_str(), |l| l.1.as_str());
-        let hint = if !base.is_empty() { t("Search this folder") } else if path.is_empty() { t("Search this PC: a name, or what it’s about") } else { t("Search this PC") };
+        let hint = Self::search_hint(&path);
         p.search.update(cx, |i, cx| {
             i.set_value(text.clone(), window, cx);
             i.set_placeholder(hint, window, cx);
@@ -1034,7 +1111,10 @@ impl Shell {
         self.fetched(vec![id], true, act(move |me, w, cx| {
             let s = s.clone();
             me.run(w, cx, move || engine().open_file(&s, id), |me, r, w, cx| match r {
-                Ok(Some(inner)) => me.go(inner.to_string_lossy().into_owned(), w, cx),
+                Ok(Some(inner)) => {
+                    me.load_home(w, cx); // it may be a new drive
+                    me.go(inner.to_string_lossy().into_owned(), w, cx);
+                }
                 Ok(None) => {}
                 Err(e) => me.say(e, false, cx),
             });
@@ -1222,9 +1302,6 @@ impl Shell {
             Ok(_) => {}
         });
     }
-    fn rename_many(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.say("Renaming many at once comes with the next piece of the new window.", false, cx);
-    }
     /// Makes an archive of what is chosen, or unpacks one.
     pub fn zip(&mut self, unpack: bool, kind: &'static str, window: &Window, cx: &mut Context<Self>) {
         let p = self.pane();
@@ -1267,16 +1344,24 @@ impl Shell {
         self.run(window, cx, move || engine().undo(again, ui), |s, r, _, cx| s.say(r.unwrap_or_else(|e| e), false, cx));
     }
     pub fn save_back(&mut self, copy: u32, window: &Window, cx: &mut Context<Self>) {
-        self.copies.retain(|c| c.0 != copy);
+        let Some(at) = self.copies.iter().position(|c| c.0 == copy) else { return };
+        let (_, name, archive) = self.copies.remove(at);
+        let what = tf(if archive { "\"{0}\" is saved in the archive." } else { "\"{0}\" is saved." }, &[&name]);
         let ui = Ui::Window(self.window);
-        self.operate(t("Working"), t("Saved."), window, cx, move |step| engine().save_back(copy, ui, step));
+        self.operate(t("Working"), what, window, cx, move |step| engine().save_back(copy, ui, step));
     }
     pub fn windows_menu(&mut self, window: &Window, cx: &mut Context<Self>) {
         let (s, ids, owner) = (self.pane().session.clone(), self.pane().chosen(), self.window);
         self.run(window, cx, move || windows_shell::show_menu(engine::chosen(&s, &ids)?, owner).map_err(|e| e.to_string()), |s, r, _, cx| if let Err(e) = r { s.say(e, false, cx) });
     }
     pub fn eject(&mut self, path: PathBuf, window: &Window, cx: &mut Context<Self>) {
-        self.run(window, cx, move || vynk_core::iso::eject(&path), |s, (), w, cx| s.load_home(w, cx));
+        let drive = path.clone();
+        self.run(window, cx, move || vynk_core::iso::eject(&path), move |s, (), w, cx| {
+            if Path::new(s.pane().path()).starts_with(&drive) {
+                s.go(String::new(), w, cx);
+            }
+            s.load_home(w, cx);
+        });
     }
     pub fn favourite(&mut self, path: String, cx: &mut Context<Self>) {
         let f = &mut self.store.favourites;
@@ -1335,8 +1420,8 @@ impl Shell {
         self.focus.focus(window, cx);
         self.press = None;
         // twice on the same item, not on what moved to its place
-        let twice = self.last == (pane, row.id);
-        self.last = (pane, row.id);
+        let twice = e.click_count > 1 && self.last == Some((pane, row.id));
+        self.last = (!twice).then_some((pane, row.id));
         let p = self.pane_mut();
         let was = p.ids.contains(&row.id);
         match e.button {
@@ -1353,7 +1438,7 @@ impl Shell {
                 p.anchor = at;
                 p.focus = Some((at, row.id));
             }
-            MouseButton::Left if e.click_count == 2 && twice => self.open_row(row, window, cx),
+            MouseButton::Left if twice => self.open_row(row, window, cx),
             // a plain click on one of several chosen items chooses just that one, once the button is up again
             MouseButton::Left if was => self.press = Some((at, row.id)),
             MouseButton::Left => p.pick(at, row.id),
@@ -1429,13 +1514,23 @@ impl Shell {
                     l.push(star);
                 }
             } else {
+                let here = p.path().to_string();
+                let (a, b, d) = (here.clone(), here.clone(), here);
                 l.extend([paste, None, folder, refresh, group, None, star]);
+                l.push(self.item(&t("Deleted files…"), "", |s, w, cx| s.open_versions(None, w, cx)));
+                l.push(self.item(&t("What takes up space here…"), "", move |s, w, cx| s.open_space(a.clone(), w, cx)));
+                l.push(self.item(&t("Find duplicates here…"), "", move |s, w, cx| s.open_twins(b.clone(), w, cx)));
+                l.push(self.item(&t("Rules for this folder…"), "", move |s, w, cx| s.open_rules(d.clone(), w, cx)));
             }
             return self.open_menu(at, l, false, cx);
         };
         let look = self.item(&t("Preview"), "preview", |s, w, cx| s.preview(w, cx));
         if bin {
-            l.extend([self.item(&t("Restore"), "", |s, w, cx| s.restore(false, w, cx)), None, self.item(&t("Delete for good…"), "recycle", |s, _, cx| s.erase(false, cx))]);
+            l.push(self.item(&t("Restore"), "", |s, w, cx| s.restore(false, w, cx)));
+            if !many {
+                l.push(look);
+            }
+            l.extend([None, self.item(&t("Delete for good…"), "recycle", |s, _, cx| s.erase(false, cx))]);
             return self.open_menu(at, l, false, cx);
         }
         let over = other.as_ref().map(|o| self.item(&tf("Copy to {0}", &[&title(o)]), &t("Other pane"), |s, w, cx| s.send_over(Transfer::Copy, w, cx)));
@@ -1499,6 +1594,11 @@ impl Shell {
                 s.open_menu(at, list, false, cx);
             }));
         }
+        l.push(self.item(&t("Send to another PC…"), "", |s, w, cx| s.open_nearby(true, w, cx)));
+        if !r.dir && !many {
+            let r = r.clone();
+            l.push(self.item(&t("Previous versions…"), "", move |s, w, cx| s.open_versions(Some(r.clone()), w, cx)));
+        }
         l.extend([None, self.item(&t("More options…"), "", |s, w, cx| s.windows_menu(w, cx))]);
         self.open_menu(at, l, true, cx);
     }
@@ -1527,7 +1627,7 @@ impl Shell {
     pub fn tab_menu(&mut self, id: u32, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else { return };
         let like = Kept { pinned: false, ..Self::keep(tab) };
-        let list = vec![
+        let mut list = vec![
             self.item(&t(if tab.pinned { "Unpin" } else { "Pin" }), "", move |s, w, cx| s.pin(id, w, cx)),
             self.item(&t("Open another like this"), "", move |s, w, cx| s.add_tab(like.clone(), w, cx)),
             self.item(&t("Reopen closed tab"), "reopenTab", |s, w, cx| s.command("reopenTab", w, cx)),
@@ -1538,7 +1638,43 @@ impl Shell {
                 gone.into_iter().for_each(|g| s.close_tab(g, w, cx));
             }),
         ];
+        if self.tabs.len() > 1 {
+            list.insert(3, self.item(&t("Move to a new window"), "", move |s, w, cx| s.pull_out(id, None, w, cx)));
+        }
         self.open_menu(at, list, false, cx);
+    }
+    /// Gives a tab a window of its own.
+    pub fn pull_out(&mut self, id: u32, at: Option<Point<Pixels>>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id).filter(|_| self.tabs.len() > 1) else { return };
+        crate::open_window(Some(vec![Self::keep(tab)]), Vec::new(), at, cx);
+        self.close_tab(id, window, cx);
+        self.closed.pop();
+    }
+    /// Puts a tab at the place of another. Pinned ones stay first.
+    pub fn move_tab(&mut self, id: u32, to: u32, window: &mut Window, cx: &mut Context<Self>) {
+        self.pulled = None;
+        let at = |s: &Self, id: u32| s.tabs.iter().position(|t| t.id == id);
+        let (Some(from), Some(to), front) = (at(self, id), at(self, to), self.tab().id) else { return };
+        if from == to || self.tabs[from].pinned != self.tabs[to].pinned {
+            return;
+        }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = at(self, front).unwrap_or(0);
+        self.settle(window, cx);
+    }
+    /// The language is another one: also the words that were put somewhere before.
+    pub fn reworded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for p in self.tabs.iter().flat_map(|t| &t.panes) {
+            let hint = Self::search_hint(p.path());
+            p.search.update(cx, |i, cx| i.set_placeholder(hint, window, cx));
+        }
+        engine().redraw_all();
+        cx.notify();
+    }
+    fn search_hint(path: &str) -> String {
+        let base = parse_search(path).map_or(path, |l| l.1);
+        if !base.is_empty() { t("Search this folder") } else if path.is_empty() { t("Search this PC: a name, or what it’s about") } else { t("Search this PC") }
     }
     /// Pinned tabs stand first.
     pub fn pin(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
@@ -1606,6 +1742,7 @@ impl Shell {
                 self.facts = Facts::default();
                 self.follow(window, cx);
             }
+            "settings" => self.open_settings(window, cx),
             "newFolder" => self.new_folder(window, cx),
             "rename" => self.start_rename(window, cx),
             "copy" => self.copy(Transfer::Copy, window, cx),
@@ -1632,6 +1769,17 @@ impl Shell {
             return;
         }
         let mine = self.focus.is_focused(window);
+        if let Some((id, _)) = self.asked.first() {
+            // only a no: a yes must be meant
+            if keys == "Escape" {
+                self.answer_pc(*id, false, window, cx);
+                cx.stop_propagation();
+            } else if keys == "Tab" {
+                window.focus_next(cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
         if self.dialog.is_some() {
             match keys.as_str() {
                 "Escape" => self.answer(false, window, cx),
@@ -1664,6 +1812,9 @@ impl Shell {
             }
             cx.notify();
             return cx.stop_propagation();
+        }
+        if self.sheet.is_some() {
+            return self.sheet_key(&keys, window, cx);
         }
         if self.renaming.is_some() && !mine {
             if keys == "Escape" {
@@ -1760,11 +1911,6 @@ impl Shell {
         self.follow(window, cx);
         cx.notify();
         cx.stop_propagation();
-    }
-    pub fn set_light(&mut self, light: bool, cx: &mut Context<Self>) {
-        self.store.light = light;
-        self.store.save();
-        look::set_light(light, cx);
     }
     /// How many of the marks are of this kind.
     pub fn differ(p: &Pane, how: &str) -> Vec<u32> {

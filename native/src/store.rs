@@ -1,6 +1,7 @@
 //! What the user chose, and the tabs for the next start: one small file.
 use std::path::PathBuf;
 
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -20,7 +21,10 @@ pub struct Smart {
 #[serde(default)]
 pub struct Store {
     pub language: String,
-    pub light: bool,
+    /// "light", "system" or empty for the dark one.
+    pub theme: String,
+    /// Headings that stand still.
+    pub still: bool,
     pub sort: String,
     pub desc: bool,
     pub hidden: bool,
@@ -36,12 +40,17 @@ pub struct Store {
     /// None until the user changes the ones that are there at first.
     pub smart: Option<Vec<Smart>>,
     pub keys: std::collections::BTreeMap<String, Vec<String>>,
+    /// Of a window that isn't the first: its tabs aren't kept.
+    #[serde(skip)]
+    pub second: bool,
 }
+/// As it was saved last, by whichever window.
+static NOW: Mutex<Option<Store>> = Mutex::new(None);
 impl Default for Store {
     fn default() -> Self {
         Self {
-            language: String::new(), light: false, sort: "name".into(), desc: false, hidden: false, group: "none".into(), layout: "list".into(), details: false, recent: true, keep_tabs: true,
-            tabs: Vec::new(), active: 0, favourites: Vec::new(), smart: None, keys: Default::default(),
+            language: String::new(), theme: String::new(), still: false, sort: "name".into(), desc: false, hidden: false, group: "none".into(), layout: "list".into(), details: false, recent: true, keep_tabs: true,
+            tabs: Vec::new(), active: 0, favourites: Vec::new(), smart: None, keys: Default::default(), second: false,
         }
     }
 }
@@ -54,16 +63,29 @@ impl Store {
     pub fn read() -> Self {
         std::fs::read(file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
+    /// What another window has changed meanwhile.
+    pub fn sync(&mut self) {
+        if let Some(now) = NOW.lock().clone() {
+            *self = Self { second: self.second, tabs: std::mem::take(&mut self.tabs), active: self.active, ..now };
+        }
+    }
     /// Through a second file, so that a crash never leaves half of it.
     pub fn save(&self) {
+        let mut now = NOW.lock();
+        let mut all = self.clone();
+        if self.second {
+            let first = now.take().unwrap_or_else(Self::read);
+            (all.tabs, all.active) = (first.tabs, first.active);
+        }
         let (to, new) = (file(), file().with_extension("new"));
         let write = || {
             std::fs::create_dir_all(to.parent().unwrap_or(&to))?;
-            std::fs::write(&new, serde_json::to_vec_pretty(self)?)?;
+            std::fs::write(&new, serde_json::to_vec_pretty(&all)?)?;
             std::fs::rename(&new, &to)
         };
         if let Err(e) = write() {
             eprintln!("the settings couldn't be saved: {e}");
         }
+        *now = Some(all);
     }
 }

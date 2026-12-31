@@ -1,6 +1,6 @@
 //! Texts in the user's language, found by the English text. The same files as before: `ui/src/languages`.
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::RwLock;
 
 use icu_plurals::{PluralCategory, PluralRules};
 use windows::Win32::Globalization::{GetDateFormatEx, GetNumberFormatEx, GetTimeFormatEx, GetUserDefaultUILanguage, LCIDToLocaleName, DATE_SHORTDATE, TIME_NOSECONDS};
@@ -18,7 +18,7 @@ struct Words {
     rules: Option<PluralRules>,
     forms: Vec<PluralCategory>,
 }
-static WORDS: OnceLock<Words> = OnceLock::new();
+static WORDS: RwLock<Option<&'static Words>> = RwLock::new(None);
 
 /// The language that fits what Windows says, such as "es-MX" or "zh-TW".
 fn fitting(tag: &str) -> String {
@@ -48,12 +48,32 @@ pub fn start(chosen: &str) {
     let rules = language.parse::<icu_locale_core::Locale>().ok().and_then(|l| PluralRules::try_new(l.into(), Default::default()).ok());
     use PluralCategory::{Few, Many, One, Other, Two, Zero};
     let forms = rules.as_ref().map(|r| { let has: Vec<_> = r.categories().collect(); [Zero, One, Two, Few, Many, Other].into_iter().filter(|c| has.contains(c)).collect() }).unwrap_or_default();
-    let locale = if language == own { HSTRING::new() } else { HSTRING::from(&language) };
-    let _ = WORDS.set(Words { language, locale, words, rules, forms });
+    // Arabic alone means Saudi Arabia to Windows, with its own calendar
+    let locale = if language == own { HSTRING::new() } else { HSTRING::from(if language == "ar" { "ar-AE" } else { &language }) };
+    set(Words { language, locale, words, rules, forms });
 }
 
+/// The one before stays in memory: a language is not changed often.
+fn set(w: Words) -> &'static Words {
+    let w: &'static Words = Box::leak(Box::new(w));
+    *WORDS.write().unwrap_or_else(|e| e.into_inner()) = Some(w);
+    w
+}
 fn all() -> &'static Words {
-    WORDS.get_or_init(|| Words { language: "en".into(), locale: HSTRING::new(), words: HashMap::new(), rules: None, forms: Vec::new() })
+    let now = *WORDS.read().unwrap_or_else(|e| e.into_inner());
+    now.unwrap_or_else(|| set(Words { language: "en".into(), locale: HSTRING::new(), words: HashMap::new(), rules: None, forms: Vec::new() }))
+}
+
+#[rustfmt::skip]
+const NAMES: &[(&str, &str)] = &[
+    ("en", "English"), ("en-US", "English (United States)"), ("af", "Afrikaans"), ("ar", "العربية"), ("be", "Беларуская"), ("bg", "Български"), ("ca", "Català"), ("cs", "Čeština"), ("da", "Dansk"), ("de", "Deutsch"), ("el", "Ελληνικά"),
+    ("es", "Español"), ("es-419", "Español (Latinoamérica)"), ("fa", "فارسی"), ("fi", "Suomi"), ("fil", "Filipino"), ("fr", "Français"), ("he", "עברית"), ("hi", "हिन्दी"), ("hr", "Hrvatski"), ("hu", "Magyar"), ("hy", "Հայերեն"), ("id", "Bahasa Indonesia"),
+    ("it", "Italiano"), ("ja", "日本語"), ("ka", "ქართული"), ("km", "ខ្មែរ"), ("ko", "한국어"), ("lt", "Lietuvių"), ("lv", "Latviešu"), ("ms", "Bahasa Melayu"), ("nb", "Norsk bokmål"), ("nl", "Nederlands"), ("pl", "Polski"), ("pt", "Português (Brasil)"), ("pt-PT", "Português (Portugal)"),
+    ("ro", "Română"), ("ru", "Русский"), ("sk", "Slovenčina"), ("sq", "Shqip"), ("sr", "Српски"), ("sv", "Svenska"), ("ta", "தமிழ்"), ("th", "ไทย"), ("tr", "Türkçe"), ("uk", "Українська"), ("vi", "Tiếng Việt"), ("zh", "简体中文"), ("zh-Hant", "繁體中文"),
+];
+/// Those that are translated, each with its own name.
+pub fn languages() -> impl Iterator<Item = (&'static str, &'static str)> {
+    NAMES.iter().copied().filter(|(l, _)| *l == "en" || FILES.iter().any(|f| f.0 == *l))
 }
 
 pub fn rtl() -> bool {

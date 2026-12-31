@@ -62,7 +62,7 @@ const kinds: [string, string][] = [
 const kindName = new Map(kinds);
 const share = (part: number, all: number) => {
   const p = (part / all) * 100;
-  return p < 1 ? "under 1%" : `${Math.round(p)}%`;
+  return p < 1 ? "< 1%" : `${Math.round(p)}%`;
 };
 const files = (n: number) => tn(n, "{0} file", "{0} files");
 

@@ -14,7 +14,7 @@ use vynk_core::view::SortKey;
 
 use crate::keys;
 use crate::lines::Line;
-use crate::look::{c, file_icon, hint, icon, letters, place_icon, tag_colour, DISPLAY};
+use crate::look::{c, face, far, file_icon, flow, hint, icon, letters, place_icon, tag_colour, DISPLAY};
 use crate::paths::*;
 use crate::shell::*;
 use crate::words::{count, rtl, size, t, told, tf, when};
@@ -73,10 +73,10 @@ pub fn button(id: impl Into<ElementId>, name: String, main: bool) -> Stateful<Di
         .when(main, |d| d.bg(k.accent).text_color(k.panel).font_weight(FontWeight::SEMIBOLD))
         .when(!main, |d| d.border_1().border_color(k.line))
         .hover(|d| d.opacity(0.85))
-        .child(name)
+        .child(face(name))
 }
 pub fn link(id: impl Into<ElementId>, name: String) -> Stateful<Div> {
-    div().id(id).role(Role::Button).aria_label(name.clone()).flex_none().text_color(c().accent).hover(|d| d.opacity(0.8)).child(name)
+    div().id(id).role(Role::Button).aria_label(name.clone()).flex_none().text_color(c().accent).hover(|d| d.opacity(0.8)).child(face(name))
 }
 pub fn cross(id: impl Into<ElementId>, name: String) -> Stateful<Div> {
     small(id, "x", name)
@@ -102,7 +102,10 @@ impl Shell {
             return d;
         }
         let (a, b) = (to.to_string(), to.to_string());
-        d.drag_over::<Dragged>(|d, _, _, _| target(d))
+        let (x, y) = (a.clone(), a.clone());
+        d.on_drag_move(cx.listener(move |s, e: &DragMoveEvent<Dragged>, _, cx| if e.bounds.contains(&e.event.position) { s.hover(&x, true, cx) }))
+            .on_drag_move(cx.listener(move |s, e: &DragMoveEvent<ExternalPaths>, _, cx| if e.bounds.contains(&e.event.position) { s.hover(&y, false, cx) }))
+            .drag_over::<Dragged>(|d, _, _, _| target(d))
             .drag_over::<ExternalPaths>(|d, _, _, _| target(d))
             .on_drop(cx.listener(move |s, d: &Dragged, w, cx| {
                 cx.stop_propagation();
@@ -112,6 +115,14 @@ impl Shell {
                 cx.stop_propagation();
                 s.dropped(d.paths().to_vec(), b.clone(), false, w, cx);
             }))
+    }
+
+    fn hover(&mut self, to: &str, inside: bool, cx: &mut Cx) {
+        let new = Some((to.to_string(), inside));
+        if self.over != new {
+            self.over = new;
+            cx.notify();
+        }
     }
 
     // -------------------------------------------------------------- tabs
@@ -142,7 +153,7 @@ impl Shell {
                 .text_color(if on { k.text } else { k.soft })
                 .when(on, |d| d.bg(k.panel))
                 .when(!on, |d| d.hover(|d| d.bg(c().hover)))
-                .child(cut_off(div().flex_1()).child(name))
+                .child(cut_off(div().flex_1()).child(face(name.clone())))
                 .child(if pinned {
                     small(("unpin", id as usize), "pin", t("Unpin tab")).press(cx.listener(move |s, _, w, cx| {
                         cx.stop_propagation();
@@ -155,6 +166,16 @@ impl Shell {
                     }))
                 })
                 .tooltip(hint(full))
+                .on_drag(DraggedTab(id, name.clone().into()), {
+                    let shell = cx.weak_entity();
+                    move |d, _, _, cx| {
+                        let (id, name) = (d.0, d.1.clone());
+                        let _ = shell.update(cx, |s, _| s.pulled = Some(id));
+                        cx.new(|_| Ghost(name))
+                    }
+                })
+                .drag_over::<DraggedTab>(|d, _, _, _| d.bg(c().sel))
+                .on_drop(cx.listener(move |s, d: &DraggedTab, w, cx| s.move_tab(d.0, id, w, cx)))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |s, _, w, cx| {
                     if let Some(i) = s.tabs.iter().position(|t| t.id == id) {
                         s.show_tab(i, w, cx);
@@ -176,7 +197,8 @@ impl Shell {
             .id(SharedString::from(format!("side {path}")))
             .role(Role::Button)
             .aria_label(name.clone())
-            .h(px(32.))
+            .h(px(29.))
+            .flex_none()
             .px(px(10.))
             .gap(px(10.))
             .rounded(px(7.))
@@ -185,13 +207,13 @@ impl Shell {
             .when(on, |d| d.bg(k.sel))
             .when(!on, |d| d.hover(|d| d.bg(c().hover)))
             .child(icon(picture, 17., if on { k.accent } else { k.soft }))
-            .child(cut_off(div().flex_1()).when(rtl(), |d| d.text_right()).child(name))
+            .child(cut_off(div().flex_1()).when(rtl(), |d| d.text_right()).child(face(name)))
             .on_click(cx.listener(move |s, _, w, cx| s.go(to.clone(), w, cx)))
             .on_mouse_down(MouseButton::Middle, cx.listener(move |s, _, w, cx| s.open_tab(&tab, w, cx)));
         self.takes(d, path, cx)
     }
     fn draw_side(&self, cx: &Cx) -> impl IntoElement {
-        let head = |text: &str| div().mx(px(10.)).mt(px(14.)).mb(px(4.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(c().soft).when(rtl(), |d| d.text_right()).child(t(text));
+        let head = |text: &str| div().mx(px(10.)).mt(px(14.)).mb(px(4.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(c().soft).when(rtl(), |d| d.text_right()).child(face(t(text)));
         let mut all: Vec<AnyElement> = vec![self.side("", t("Home"), "house", cx).seen()];
         let s = &self.store;
         if !s.favourites.is_empty() {
@@ -228,12 +250,22 @@ impl Shell {
         for p in &self.phones {
             all.push(self.side(&p.path.to_string_lossy(), p.name.clone(), "smartphone", cx).seen());
         }
-        if !self.home.clouds.is_empty() || !self.home.remotes.is_empty() {
-            all.push(head("Cloud and servers").into_any_element());
-        }
-        for p in self.home.clouds.iter().chain(&self.home.remotes) {
+        all.push(head("Cloud and servers").into_any_element());
+        for p in &self.home.clouds {
             all.push(self.side(&p.path.to_string_lossy(), p.name.clone(), place_icon(p.kind), cx).seen());
         }
+        for p in &self.home.remotes {
+            let (path, name) = (p.path.to_string_lossy().into_owned(), p.name.clone());
+            all.push(self.side(&path, p.name.clone(), place_icon(p.kind), cx).child(cross(SharedString::from(format!("disconnect {name}")), tf("Remove the connection {0}", &[&name])).press(cx.listener({
+                let path = path.clone();
+                move |s, _, _, cx| {
+                    cx.stop_propagation();
+                    s.disconnect(name.clone(), path.clone(), cx);
+                }
+            }))).seen());
+        }
+        let plain = |picture: &'static str, name: &str| row().id(SharedString::from(format!("tool {name}"))).role(Role::Button).aria_label(t(name)).h(px(29.)).flex_none().px(px(11.)).gap(px(10.)).rounded(px(7.)).hover(|d| d.bg(c().hover)).child(icon(picture, 17., c().soft)).child(cut_off(div().flex_1()).when(rtl(), |d| d.text_right()).child(face(t(name))));
+        all.push(plain("circle-plus", "Add…").press(cx.listener(|s, _, w, cx| s.open_connect(w, cx))));
         let smart = self.smart();
         if !smart.is_empty() {
             all.push(head("Smart folders").into_any_element());
@@ -251,6 +283,8 @@ impl Shell {
             let path = search_path("", &format!("tag:{n}"));
             dot(n, tf("Everything tagged {0}", &[&colour_name(n)]), self.pane().path() == path).press(cx.listener(move |s, _, w, cx| s.go(path.clone(), w, cx)))
         })).into_any_element());
+        all.push(head("Tools").into_any_element());
+        all.extend(self.draw_tools(plain, cx));
         div().relative().w(px(224.)).flex_none().h_full().child(div().id("sidebar").size_full().p_2().overflow_y_scroll().track_scroll(&self.sidebar).flex().flex_col().children(all)).vertical_scrollbar(&self.sidebar)
     }
 
@@ -313,7 +347,7 @@ impl Shell {
             return frame.border_color(k.accent).child(div().flex_1().child(Input::new(&p.address).appearance(false).small().aria_label(t("Type a folder or path")))).into_any_element();
         }
         let crumb = |i: usize, name: String, to: Option<String>, cx: &Cx| {
-            let d = div().id(("crumb", i)).role(Role::Button).aria_label(name.clone()).px(px(6.)).h(px(24.)).flex().items_center().rounded(px(5.)).border_1().border_color(transparent_black()).whitespace_nowrap().hover(|d| d.bg(c().hover)).child(name);
+            let d = div().id(("crumb", i)).role(Role::Button).aria_label(name.clone()).px(px(6.)).h(px(24.)).flex().items_center().rounded(px(5.)).border_1().border_color(transparent_black()).whitespace_nowrap().hover(|d| d.bg(c().hover)).child(face(name));
             match to {
                 Some(to) => {
                     let go = to.clone();
@@ -335,7 +369,7 @@ impl Shell {
         let path = parse_search(p.path()).map_or(p.path(), |s| s.1);
         let all = if path.is_empty() { Vec::new() } else { crumbs(path) };
         // the last ones say the most, so in a deep folder the first go
-        let mut room = p.width - if self.tab().panes.len() == 2 { 380. } else { 540. };
+        let mut room = p.width - if self.tab().panes.len() == 2 { 380. } else { 640. };
         let mut skip = all.len().saturating_sub(1);
         for (i, (name, _)) in all.iter().enumerate().rev() {
             room -= name.chars().count() as f32 * 7.2 + 28.;
@@ -396,11 +430,11 @@ impl Shell {
                 .hover(|d| d.border_color(c().accent))
                 .child(icon(picture, 22., k.accent))
                 .on_click(cx.listener(move |s, _, w, cx| s.go(go.clone(), w, cx)));
-            (self.takes(d, &path, cx), cut_off(div()).child(name))
+            (self.takes(d, &path, cx), cut_off(div()).child(face(name)))
         };
-        let mut body = div().id("home").size_full().overflow_y_scroll().px(px(28.)).pt(px(26.)).pb(px(30.)).child(row().justify_center().child(self.draw_finder(p, cx))).child(head("Favourites"));
+        let mut body = div().id("home").size_full().overflow_y_scroll().px(px(28.)).pt(px(26.)).pb(px(30.)).child(row().justify_center().child(self.draw_finder(p, cx))).children(self.draw_smart_notice(cx).map(|n| row().justify_center().mt(px(16.)).child(div().w(px(620.)).child(n)))).child(head("Favourites"));
         body = if self.store.favourites.is_empty() {
-            body.child(div().text_color(k.soft).child(t("Right-click a folder you use a lot and choose “Add to favourites”. It will be here and in the sidebar.")))
+            body.child(div().text_color(k.soft).child(face(t("Right-click a folder you use a lot and choose “Add to favourites”. It will be here and in the sidebar."))))
         } else {
             body.child(row().flex_wrap().gap(px(10.)).children(self.store.favourites.iter().map(|f| {
                 let (d, name) = card(f.clone(), title(f), "folder", cx);
@@ -418,7 +452,7 @@ impl Shell {
                 let used = if v.total > 0 { 1.0 - v.free as f32 / v.total as f32 } else { 0.0 };
                 d.child(div().flex_1().min_w_0().flex().flex_col().gap(px(5.)).child(name).when(v.total > 0, |d| {
                     d.child(div().h(px(4.)).w_full().rounded(px(2.)).bg(k.line).child(div().h_full().rounded(px(2.)).w(relative(used)).bg(if used > 0.9 { k.warn } else { k.accent })))
-                        .child(div().text_size(px(11.)).text_color(k.soft).child(tf("{0} free of {1}", &[&size(v.free), &size(v.total)])))
+                        .child(div().text_size(px(11.)).text_color(k.soft).child(face(tf("{0} free of {1}", &[&size(v.free), &size(v.total)]))))
                 }))
             })))
     }
@@ -442,7 +476,7 @@ impl Shell {
                     .when(self.finder.on == Some(i), |d| d.bg(k.sel))
                     .hover(|d| d.bg(c().hover))
                     .child(file_icon(&name, h.dir, 22.))
-                    .child(div().flex_1().min_w_0().child(cut_off(div()).child(name)).child(cut_off(div()).text_size(px(11.)).text_color(k.soft).child(if names { dir } else { format!("{} · {}", title(&dir), when(h.at)) })))
+                    .child(div().flex_1().min_w_0().child(cut_off(div()).child(face(name))).child(cut_off(div()).text_size(px(11.)).text_color(k.soft).child(if names { dir } else { format!("{} · {}", title(&dir), when(h.at)) })))
                     .child(tool(("in-folder", i), "folder-open", t("Show in its folder"), false, true).press(cx.listener(move |s, _, w, cx| {
                         cx.stop_propagation();
                         s.go(at.clone(), w, cx);
@@ -454,7 +488,7 @@ impl Shell {
                 div().absolute().top(px(50.)).left_0().w_full().p(px(6.)).rounded(px(10.)).border_1().border_color(k.line).bg(k.bg).shadow_lg().occlude()
                     .child(div().px(px(8.)).py(px(6.)).child(letters(&t(if names { "On this PC" } else { "Recent files" }), 14.)))
                     .children(lines)
-                    .when(names, |d| d.child(div().px(px(10.)).py(px(6.)).text_size(px(12.)).text_color(k.soft).child(t("Press Enter for everything, also by what is in files."))))
+                    .when(names, |d| d.child(div().px(px(10.)).py(px(6.)).text_size(px(12.)).text_color(k.soft).child(face(t("Press Enter for everything, also by what is in files.")))))
                     .on_mouse_down_out(cx.listener(|s, _, _, cx| {
                         s.finder.open = false;
                         cx.notify();
@@ -466,8 +500,13 @@ impl Shell {
 
     fn draw_notes(&self, p: &Pane, cx: &Cx) -> Vec<AnyElement> {
         let id = p.id;
-        let line = |text: String| row().id(SharedString::from(text.clone())).role(Role::Note).aria_label(text.clone()).px(px(14.)).pb(px(8.)).gap(px(12.)).flex_none().text_color(c().soft).child(text);
+        let line = |text: String| row().id(SharedString::from(text.clone())).role(Role::Note).aria_label(text.clone()).px(px(14.)).pb(px(8.)).gap(px(12.)).flex_none().text_color(c().soft).child(face(text));
         let mut out = Vec::new();
+        if p.searching()
+            && let Some(n) = self.draw_smart_notice(cx)
+        {
+            out.push(div().id("smart-place").px(px(14.)).pb(px(8.)).flex_none().child(n));
+        }
         if let Some(a) = p.packed().filter(|_| p.status.error.as_deref() != Some("password")) {
             out.push(line(tf("You’re looking inside {0}.", &[&title(a)])).child(link("unpack", t("Unpack all")).press(cx.listener(|s, _, w, cx| s.zip(true, "zip", w, cx)))));
         }
@@ -484,7 +523,7 @@ impl Shell {
             let known = self.smart().iter().any(|f| f.path == p.path());
             let d = line(told(&p.understood));
             out.push(if known {
-                d.child(t("Saved as a smart folder"))
+                d.child(face(t("Saved as a smart folder")))
             } else {
                 let f = crate::store::Smart { name: text.into(), path: p.path().into() };
                 d.child(link("keep-search", t("Save as a smart folder")).press(cx.listener(move |s, _, _, cx| {
@@ -523,7 +562,7 @@ impl Shell {
         let place = p.searching() || p.is_bin();
         let head = |key: SortKey, name: &str, wide: Option<f32>, cx: &Cx| {
             let on = p.spec.sort == key;
-            row().id(SharedString::from(format!("sort {name}"))).role(Role::Button).aria_label(t(name)).gap(px(4.)).h_full().hover(|d| d.text_color(c().text)).child(t(name)).when(on, |d| d.child(icon(if p.spec.desc { "arrow-down" } else { "arrow-up" }, 13., k.accent))).map(|d| match wide {
+            row().id(SharedString::from(format!("sort {name}"))).role(Role::Button).aria_label(t(name)).gap(px(4.)).h_full().hover(|d| d.text_color(c().text)).child(face(t(name))).when(on, |d| d.child(icon(if p.spec.desc { "arrow-down" } else { "arrow-up" }, 13., k.accent))).map(|d| match wide {
                     Some(n) => d.w(px(n)),
                     None => d.flex_1(),
                 })
@@ -539,7 +578,7 @@ impl Shell {
             .text_color(k.soft)
             .child(head(SortKey::Name, "Name", None, cx))
             .when(!p.in_columns(), |d| d.child(head(SortKey::Modified, if p.is_bin() { "Deleted" } else { "Modified" }, Some(MODIFIED), cx))
-            .when(place || p.width >= SLIM, |d| d.child(if place { div().w(px(PLACE)).child(t(if p.is_bin() { "Was in" } else { "Location" })).into_any_element() } else { head(SortKey::Type, "Type", Some(KIND), cx) }))
+            .when(place || p.width >= SLIM, |d| d.child(if place { div().w(px(PLACE)).child(face(t(if p.is_bin() { "Was in" } else { "Location" }))).into_any_element() } else { head(SortKey::Type, "Type", Some(KIND), cx) }))
             .child(head(SortKey::Size, "Size", Some(SIZE), cx)))
     }
 
@@ -581,12 +620,12 @@ impl Shell {
         let drag = Dragged { pane, text: if on && self.find(pane).is_some_and(|p| p.ids.len() > 1) { crate::words::items(self.find(pane).map_or(0, |p| p.ids.len())).into() } else { r.name.clone().into() } };
         let name = match &renaming {
             Some(i) => div().flex_1().min_w_0().w_full().rounded(px(4.)).border_1().border_color(k.accent).bg(k.panel).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(Input::new(i).appearance(false).small().aria_label(t("New name"))),
-            None if tiles => div().w_full().text_center().line_height(px(16.)).line_clamp(2).text_ellipsis().child(r.name.clone()),
-            None => cut_off(div()).child(r.name.clone()),
+            None if tiles => div().w_full().text_center().line_height(px(16.)).line_clamp(2).text_ellipsis().child(face(r.name.clone())),
+            None => cut_off(div()).child(face(r.name.clone())),
         };
         let extra = [
             r.tag.map(|c| div().size(px(9.)).flex_none().rounded_full().bg(tag_colour(c)).into_any_element()),
-            mark.map(|m| div().flex_none().text_size(px(11.)).text_color(if m == "older" { k.soft } else { k.accent }).child(t(match m { "only" => "only here", "newer" => "newer", "older" => "older", _ => "different" })).into_any_element()),
+            mark.map(|m| div().flex_none().text_size(px(11.)).text_color(if m == "older" { k.soft } else { k.accent }).child(face(t(match m { "only" => "only here", "newer" => "newer", "older" => "older", _ => "different" }))).into_any_element()),
         ];
         let label = r.name.clone();
         let (row1, row2) = (r.clone(), r.clone());
@@ -610,10 +649,10 @@ impl Shell {
             d.w_full()
                 .h_full()
                 .px(px(9.))
-                .child(row().flex_1().min_w_0().gap(px(10.)).pr(px(12.)).child(picture).child(name).children(extra.into_iter().flatten()).children(note.map(|n| cut_off(div().flex_1()).text_size(px(12.)).text_color(k.soft).child(n))))
+                .child(row().flex_1().min_w_0().gap(px(10.)).pr(px(12.)).child(picture).child(name).children(extra.into_iter().flatten()).children(note.map(|n| cut_off(div().flex_1()).text_size(px(12.)).text_color(k.soft).child(face(n)))))
                 .when(!columns, |d| d.child(cut_off(div().w(px(MODIFIED)).flex_none()).text_color(k.soft).child(when(r.modified)))
-                .when(bin || found || broad, |d| d.child(cut_off(div().w(px(wide)).flex_none()).pr(px(8.)).text_color(k.soft).child(kind)))
-                .child(div().w(px(SIZE)).flex_none().text_color(k.soft).text_right().child(if r.dir { String::new() } else { size(r.size) })))
+                .when(bin || found || broad, |d| d.child(cut_off(div().w(px(wide)).flex_none()).pr(px(8.)).text_color(k.soft).child(face(kind))))
+                .child(div().w(px(SIZE)).flex_none().text_color(k.soft).map(far).child(if r.dir { String::new() } else { size(r.size) })))
         };
         let press = cx.listener(move |s, e: &MouseDownEvent, w, cx| {
             s.on_item = true; // the list behind it hears of this press as well; stopping it here would stop dragging too
@@ -656,7 +695,7 @@ impl Shell {
         lines
             .into_iter()
             .map(|l| match l {
-                Line::Heading(word) => row().w_full().h(px(ROW)).px(px(14.)).items_end().pb(px(4.)).font_family(DISPLAY).text_color(c().accent).child(group_name(&word)).into_any_element(),
+                Line::Heading(word) => row().id(SharedString::from(format!("group-{word}"))).role(Role::Heading).aria_label(group_name(&word)).w_full().h(px(ROW)).px(px(14.)).items_end().pb(px(4.)).font_family(DISPLAY).text_color(c().accent).child(face(group_name(&word))).test_support().into_any_element(),
                 Line::Items(r) => {
                     let d = row().w_full().h(px(if tiles { TILE.1 } else { ROW })).px(px(if tiles { 8. } else { 4. }));
                     d.when(tiles, |d| d.gap(px(6.)))
@@ -689,7 +728,7 @@ impl Shell {
         } else {
             t(if p.is_bin() { "The Recycle Bin is empty." } else { "This folder is empty." })
         };
-        Some(div().absolute().inset_0().flex().flex_col().gap_3().items_center().justify_center().text_color(c().soft).child(div().max_w(px(460.)).text_center().child(text)).children(again).into_any_element())
+        Some(div().absolute().inset_0().flex().flex_col().gap_3().items_center().justify_center().text_color(c().soft).child(div().id("nothing").role(Role::Label).aria_label(text.clone()).max_w(px(460.)).text_center().child(flow(&text)).test_support()).children(again).into_any_element())
     }
     fn draw_list(&self, p: &Pane, active: bool, cx: &Cx) -> impl IntoElement {
         let id = p.id;
@@ -790,11 +829,11 @@ impl Shell {
         };
         d.children(self.draw_notes(p, cx))
             .child(row().flex_1().min_h_0().items_stretch().child(body).children(aside))
-            .child(row().id("foot").role(Role::Status).aria_label(Self::foot(p)).h(px(28.)).flex_none().px(px(14.)).gap(px(16.)).border_t_1().border_color(k.line).text_size(px(12.)).text_color(k.soft).child(Self::foot(p)).when(!p.ids.is_empty(), |d| d.child(tf("{0} selected", &[&count(p.ids.len())]))).seen())
+            .child(row().id("foot").role(Role::Status).aria_label(Self::foot(p)).h(px(28.)).flex_none().px(px(14.)).gap(px(16.)).border_t_1().border_color(k.line).text_size(px(12.)).text_color(k.soft).child(Self::foot(p)).when(!p.ids.is_empty(), |d| d.child(face(tf("{0} selected", &[&count(p.ids.len())])))).seen())
     }
 
     // -------------------------------------------------------------- what lies over it
-    fn draw_menu(&self, m: &crate::shell::Menu, cx: &Cx) -> impl IntoElement {
+    fn draw_menu(&self, m: &crate::shell::Menu, high: Pixels, cx: &Cx) -> impl IntoElement {
         let k = c();
         let lines = m.list.iter().enumerate().map(|(i, item)| match item {
             None => div().h(px(1.)).my(px(5.)).bg(k.line).into_any_element(),
@@ -805,12 +844,13 @@ impl Shell {
                     .role(Role::MenuItem)
                     .aria_label(it.name.clone())
                     .h(px(29.))
+                    .flex_none()
                     .px(px(12.))
                     .gap(px(28.))
                     .rounded(px(6.))
                     .when(m.on == Some(i), |d| d.bg(k.sel))
                     .hover(|d| d.bg(c().hover))
-                    .child(div().flex_1().whitespace_nowrap().child(it.name.clone()))
+                    .child(div().flex_1().whitespace_nowrap().child(face(it.name.clone())))
                     .child(div().text_size(px(12.)).text_color(k.soft).whitespace_nowrap().child(it.key.clone()))
                     .press(cx.listener(move |s, _, w, cx| {
                         s.menu = None;
@@ -833,7 +873,7 @@ impl Shell {
         };
         deferred(
             div().absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, cx.listener(close)).on_mouse_down(MouseButton::Right, cx.listener(close)).child(
-                anchored().position(m.at).snap_to_window_with_margin(px(8.)).child(div().min_w(px(220.)).p(px(5.)).rounded(px(9.)).border_1().border_color(k.line).bg(k.bg).shadow_lg().occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).children(lines).children(dots)),
+                anchored().position(m.at).snap_to_window_with_margin(px(8.)).child(div().id("menu-box").when(rtl(), |d| d.text_right()).max_h(high).overflow_y_scroll().min_w(px(220.)).p(px(5.)).rounded(px(9.)).border_1().border_color(k.line).bg(k.bg).shadow_lg().occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).children(lines).children(dots)),
             ),
         )
         .with_priority(2)
@@ -845,24 +885,27 @@ impl Shell {
         let body = match d {
             Dialog::Ask { title, text, yes: y, no: n, .. } => div()
                 .child(letters(title, 19.))
-                .child(div().my(px(14.)).text_color(k.soft).child(text.clone()))
+                .child(flow(text).my(px(14.)).text_color(k.soft))
                 .child(row().justify_end().gap(px(8.)).child(button("no", n.clone(), false).press(no)).child(button("yes", y.clone(), false).border_color(k.warn).text_color(k.warn).press(yes))),
             Dialog::Password { title, input, wrong, .. } => div()
                 .child(letters(&t("This archive has a password"), 19.))
-                .child(div().mt(px(14.)).mb(px(6.)).text_color(k.soft).child(title.clone()))
+                .child(div().mt(px(14.)).mb(px(6.)).text_color(k.soft).child(face(title.clone())))
                 .child(Input::new(input).aria_label(title.clone()))
-                .when(*wrong, |d| d.child(div().mt(px(6.)).text_color(k.warn).child(t("That isn’t the right password."))))
+                .when(*wrong, |d| d.child(div().mt(px(6.)).text_color(k.warn).child(face(t("That isn’t the right password.")))))
                 .child(row().mt(px(14.)).justify_end().gap(px(8.)).child(button("no", t("Cancel"), false).press(no)).child(button("yes", t("Open"), true).press(yes))),
         };
-        deferred(div().absolute().inset_0().occlude().flex().items_center().justify_center().bg(black().opacity(0.5)).child(div().id("dialog").role(Role::Dialog).w(px(440.)).p(px(22.)).rounded(px(12.)).border_1().border_color(k.line).bg(k.panel).shadow_lg().child(body))).with_priority(3)
+        deferred(div().absolute().inset_0().occlude().flex().items_center().justify_center().bg(black().opacity(0.5)).child(div().id("dialog").when(rtl(), |d| d.text_right()).role(Role::Dialog).w(px(440.)).p(px(22.)).rounded(px(12.)).border_1().border_color(k.line).bg(k.panel).shadow_lg().child(body))).with_priority(3)
     }
     fn draw_news(&self, cx: &Cx) -> impl IntoElement {
         let k = c();
         let plate = || row().px(px(14.)).py(px(9.)).gap(px(12.)).rounded(px(9.)).border_1().border_color(k.line).bg(k.bg).shadow_lg().occlude();
         let mut all: Vec<AnyElement> = Vec::new();
+        if let Some((to, inside)) = self.over.as_ref().filter(|_| cx.has_active_drag()) {
+            all.push(plate().child(face(tf(if to == BIN || *inside { "Move to {0} (hold Ctrl to copy)" } else { "Copy to {0} (hold Shift to move)" }, &[&title(to)]))).into_any_element());
+        }
         for (copy, name, archive) in &self.copies {
             let copy = *copy;
-            all.push(plate().child(tf("You changed “{0}”.", &[name])).child(button(("save", copy as usize), t(if *archive { "Save it in the archive" } else { "Save it back" }), true).press(cx.listener(move |s, _, w, cx| s.save_back(copy, w, cx)))).child(button(("leave", copy as usize), t("Not now"), false).press(cx.listener(move |s, _, _, cx| {
+            all.push(plate().child(face(tf("You changed “{0}”.", &[name]))).child(button(("save", copy as usize), t(if *archive { "Save it in the archive" } else { "Save it back" }), true).press(cx.listener(move |s, _, w, cx| s.save_back(copy, w, cx)))).child(button(("leave", copy as usize), t("Not now"), false).press(cx.listener(move |s, _, _, cx| {
                 s.copies.retain(|c| c.0 != copy);
                 cx.notify();
             }))).into_any_element());
@@ -871,7 +914,7 @@ impl Shell {
         for w in self.works.iter().filter(|w| w.since.elapsed() > Duration::from_millis(400) && w.done < 1 << 63) {
             let job = w.job;
             let part = if w.total > 0 { (w.done as f32 / w.total as f32).min(1.0) } else { 0.0 };
-            all.push(plate().child(cut_off(div().max_w(px(300.))).child(if w.stopping { t("Stopping…") } else { w.label.clone() })).child(div().w(px(160.)).h(px(5.)).rounded(px(3.)).bg(k.line).child(div().h_full().rounded(px(3.)).w(relative(part)).bg(k.accent))).child(link(("stop", job as usize), t("Cancel")).press(cx.listener(move |s, _, _, cx| {
+            all.push(plate().child(cut_off(div().max_w(px(300.))).child(face(if w.stopping { t("Stopping…") } else { w.label.clone() }))).child(div().w(px(160.)).h(px(5.)).rounded(px(3.)).bg(k.line).child(div().h_full().rounded(px(3.)).w(relative(part)).bg(k.accent))).child(link(("stop", job as usize), t("Cancel")).press(cx.listener(move |s, _, _, cx| {
                 crate::engine::engine().cancel(job);
                 s.works.iter_mut().filter(|w| w.job == job).for_each(|w| w.stopping = true);
                 cx.notify();
@@ -883,7 +926,7 @@ impl Shell {
                     .id("toast")
                     .role(Role::Alert)
                     .aria_label(x.text.clone())
-                    .child(div().max_w(px(560.)).child(x.text.clone()))
+                    .child(flow(&x.text).max_w(px(560.)))
                     .when(x.undo, |d| d.child(link("undo", t("Undo")).press(cx.listener(|s, _, w, cx| s.undo(false, w, cx)))))
                     .child(cross("dismiss", t("Dismiss")).press(cx.listener(|s, _, _, cx| {
                         s.toast = None;
@@ -916,6 +959,9 @@ fn dot(name: &str, hint_: String, on: bool) -> Stateful<Div> {
     div().id(SharedString::from(format!("dot {name}"))).role(Role::Button).aria_label(hint_.clone()).size(px(16.)).rounded_full().bg(tag_colour(name)).border_2().border_color(if on { c().text } else { transparent_black().into() }).hover(|d| d.opacity(0.7)).tooltip(hint(hint_))
 }
 
+/// A tab on its way: its number and name.
+struct DraggedTab(u32, SharedString);
+
 /// What hangs at the pointer while files are dragged.
 struct Ghost(SharedString);
 impl Render for Ghost {
@@ -939,6 +985,16 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .key_context("Files")
             .on_key_down(cx.listener(|s, e, w, cx| s.key(e, w, cx)))
+            // a tab that is let go outside gets a window of its own there
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|s, e: &MouseUpEvent, w, cx| if let Some(id) = s.pulled.take() {
+                let all = w.viewport_size();
+                let p = e.position;
+                if p.x < px(0.) || p.y < px(-40.) || p.x > all.width || p.y > all.height {
+                    let at = w.bounds().origin + p - point(px(80.), px(20.));
+                    s.pull_out(id, Some(at), w, cx);
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, _| (s.pulled, s.over) = (None, None)))
             .relative()
             .size_full()
             .flex()
@@ -947,11 +1003,14 @@ impl Render for Shell {
             .text_color(k.text)
             .text_size(px(13.))
             .font_family("Segoe UI")
+            .when(rtl(), |d| d.text_right())
             .child(self.draw_tabs(cx))
             .child(row().flex_1().min_h_0().items_stretch().child(self.draw_side(cx)).child(row().flex_1().min_w_0().h_full().overflow_hidden().bg(k.panel).rounded_tl(px(10.)).children(panes)))
+            .children(self.sheet.as_ref().map(|o| self.draw_sheet(o, window, cx)))
+            .children(self.asked.first().map(|(id, q)| self.draw_question(*id, q, cx)))
             .children(self.peek.as_ref().map(|k| self.draw_peek(k, window, cx)))
             .child(self.draw_news(cx))
-            .children(self.menu.as_ref().map(|m| self.draw_menu(m, cx)))
+            .children(self.menu.as_ref().map(|m| self.draw_menu(m, window.viewport_size().height - px(16.), cx)))
             .children(self.dialog.as_ref().map(|d| self.draw_dialog(d, cx)))
     }
 }

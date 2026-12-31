@@ -21,4 +21,4 @@ raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 vynk-core = { path = "../crates/vynk-core" }
-windows = { version = "0.62", features = ["Win32_Globalization", "Win32_Foundation", "Win32_System_Time"] }
+windows = { version = "0.62", features = ["Win32_Globalization", "Win32_Foundation", "Win32_System_Time", "Win32_Graphics_Dwm", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_IO", "Win32_Security", "Win32_UI_WindowsAndMessaging"] }
