@@ -1,0 +1,96 @@
+PDFs this month
+Photos this month
+Files over 500 MB
+Disk space
+Other PCs
+Still working
+No groups
+By name
+By day deleted
+By date
+By type
+By size
+Group
+Two panes
+{0} only here
+{0} newer here
+{0} older here
+{0} different
+newer
+older
+different
+SFTP server
+FTP server
+Google Drive
+OneDrive
+Dropbox
+JPG picture
+PNG picture
+TIFF picture
+MP3 sound
+M4A sound
+WAV sound
+MP4 film
+MP3, only the sound
+Small (under 1 MB)
+Medium (1 to 128 MB)
+Large (128 MB to 1 GB)
+Huge (over 1 GB)
+Other files
+In the future
+Today
+Yesterday
+Earlier this week
+Last week
+Earlier this month
+Last month
+Earlier this year
+Long ago
+Close the tab
+Reopen the closed tab
+Next tab
+Tab before
+Go to the other pane
+Compare the two panes
+Redo
+Folder above
+Show or hide details
+Select everything
+Show or hide hidden items
+\n\n… Only the beginning is shown.
+Look after this folder
+Move to
+Looking through your folders…
+Reading files
+Learning what files are about
+or
+{0}\nShow in its folder
+Desktop
+Documents
+Downloads
+Pictures
+Music
+Videos
+Title
+Artist
+Album
+Length
+Dimensions
+Taken
+Camera
+Pages
+Author
+This works only with files on this PC. Copy them out first.
+The folder has changed since you selected these items. Select them again.
+This is in the Recycle Bin. Restore it first.
+These are search results. Open a folder to put something in it.
+Type something to look for.
+This archive isn't open any more.
+The Recycle Bin isn't open here.
+There are no files on the clipboard to paste here.
+There is nothing on the clipboard to paste here.
+This archive is itself in another place. Copy it into a folder on this PC first, then unpack it there.
+This works only once VynK Files is installed with its installer.
+This folder can't be read.
+Play
+Pause

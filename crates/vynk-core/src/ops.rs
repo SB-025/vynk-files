@@ -185,6 +185,12 @@ pub fn new_folder(dir: &Path) -> Result<String, OpError> {
     Err(OpError::Refused("Couldn't find a free name for the new folder.".into()))
 }
 
+/// An empty text file, with the name the program calls such a thing.
+pub fn new_text(dir: &Path, name: &str) -> Result<String, OpError> {
+    let (path, _) = crate::archive::unique(dir, name, ".txt", crate::archive::create_new).map_err(|e| OpError::Refused(e.to_string()))?;
+    Ok(path.file_name().unwrap_or_default().to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
