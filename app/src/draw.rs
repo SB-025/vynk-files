@@ -641,7 +641,12 @@ impl Shell {
             .when(!on, |d| d.hover(|d| d.bg(c().hover)))
             .when(r.hidden, |d| d.opacity(0.6));
         let d = if tiles {
-            d.w(px(TILE.0 - 6.)).h(px(TILE.1 - 6.)).flex_col().p(px(6.)).gap(px(6.)).child(picture).child(name).children(extra.into_iter().flatten())
+            d.w(px(TILE.0 - 6.)).h(px(TILE.1 - 6.)).flex_col().p(px(6.)).gap(px(6.))
+                .relative()
+                .child(picture)
+                .child(name)
+                // in the corner, so that both lines of a long name fit
+                .child(row().absolute().top(px(6.)).right(px(6.)).gap(px(4.)).px(px(3.)).rounded(px(4.)).bg(k.panel).children(extra.into_iter().flatten()))
         } else {
             let kind = if bin { r.note.clone().unwrap_or_default() } else if let Some(f) = &r.folder { f.clone() } else if r.dir { t("Folder") } else { Some(ext(&r.name).to_uppercase()).filter(|e| !e.is_empty()).unwrap_or_else(|| t("File")) };
             let wide = if bin || found { PLACE } else { KIND };

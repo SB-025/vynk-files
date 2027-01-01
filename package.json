@@ -1,6 +1,7 @@
 {
   "name": "vynk-files",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "build:test": "cargo build --profile fast -p vynk-files --features driver",

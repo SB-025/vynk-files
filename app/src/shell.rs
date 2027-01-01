@@ -177,7 +177,7 @@ impl Pane {
     }
 }
 pub const ROW: f32 = 32.0;
-pub const TILE: (f32, f32) = (132.0, 142.0);
+pub const TILE: (f32, f32) = (132.0, 148.0);
 
 pub struct Tab {
     pub id: u32,

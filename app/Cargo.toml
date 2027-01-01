@@ -2,6 +2,7 @@
 name = "vynk-files"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 description = "VynK Files: a file manager for Windows"
 
 [features]
