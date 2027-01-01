@@ -10,20 +10,27 @@ use gpui_kit::*;
 use parking_lot::Mutex;
 use vynk_core::disk::Space;
 use vynk_core::film::{Film, Frame, Told};
+use vynk_core::archive::ZipError;
 use vynk_core::pdf::Pdf;
 use vynk_core::session::Row;
+use vynk_core::code::{self, Part};
+use vynk_core::packed::{self, Leaf};
 use vynk_core::{away, details, preview};
 
 use crate::draw::{Seen, button, cross, cut_off, link, row};
 use crate::engine::{self, Res, engine};
-use crate::look::{face, c, file_icon, icon};
+use crate::look::{face, c, file_icon, icon, is_light};
 use crate::paths::ext;
 use crate::shell::*;
-use crate::words::{count, items, size, t, tf, tn, when};
+use crate::words::{count, items, size, t, tf, tn, told, when};
 
 pub enum Content {
     Loading,
-    Text { lines: Arc<Vec<SharedString>>, more: bool, list: ListState },
+    Text { lines: Arc<Vec<SharedString>>, parts: Arc<Vec<code::Line>>, more: bool, list: ListState },
+    /// What is in an archive, the number of its files and their size, unless only a part was read.
+    Archive { tree: Arc<Vec<Leaf>>, sum: Option<(usize, u64)>, more: bool, list: ListState },
+    /// Why there is nothing to see.
+    Said(String),
     Picture(ImageSource),
     Pdf { doc: Arc<Pdf>, pages: Vec<Option<Arc<Image>>>, asked: Vec<bool>, list: ListState },
     Film { film: Film, sound: bool },
@@ -41,7 +48,9 @@ pub struct Peek {
 
 /// What was read of a file, away from the window.
 enum Read {
-    Text(String, bool),
+    Text(Vec<SharedString>, Vec<code::Line>, bool),
+    Archive(Vec<Leaf>, Option<(usize, u64)>, bool),
+    Said(String),
     Png(Vec<u8>),
     File(PathBuf),
     Pdf(Pdf),
@@ -49,12 +58,27 @@ enum Read {
     Icon(Option<Vec<u8>>),
 }
 
+/// The most lines shown of an archive.
+const LINES: usize = 5000;
+
 fn read(path: PathBuf, dir: bool) -> Res<Read> {
     let path = if away::within(&path) && !dir { away::look(&path, &mut |_, _| true).map_err(|e| e.to_string())? } else { path };
     let seen = |p: &Path| preview::picture(p, 1400, false).ok().map(Read::Png);
     let sign = |p: &Path| Read::Icon(preview::picture(p, 128, true).ok());
     if dir {
         return Ok(sign(&path));
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if packed::is_archive(&name) {
+        return Ok(match packed::glance(&path, Duration::from_secs(2)) {
+            Ok((a, cut)) => {
+                let tree = a.tree(LINES + 1);
+                let more = cut || tree.len() > LINES;
+                Read::Archive(tree.into_iter().take(LINES).collect(), (!cut).then(|| a.sum()), more)
+            }
+            Err(ZipError::Locked) => Read::Said("This archive has a password.".into()),
+            Err(e) => Read::Said(e.to_string()),
+        });
     }
     Ok(match ext(&path.to_string_lossy()).as_str() {
         // these may move, or are drawn at any size
@@ -67,7 +91,11 @@ fn read(path: PathBuf, dir: bool) -> Res<Read> {
             _ => sign(&path),
         },
         _ => match preview::text(&path, 256 << 10) {
-            Ok(Some((text, more))) => Read::Text(text, more),
+            Ok(Some((text, more))) => {
+                let lines: Vec<SharedString> = text.lines().map(|l| SharedString::from(l.replace('\t', "    "))).collect();
+                let parts = code::colour(&name, lines.iter().map(|l| l.as_ref())).unwrap_or_default();
+                Read::Text(lines, parts, more)
+            }
             _ => seen(&path).unwrap_or_else(|| sign(&path)),
         },
     })
@@ -140,10 +168,14 @@ impl Shell {
     fn content(&mut self, r: Read, number: u32, window: &mut Window, cx: &mut Cx) -> Content {
         let png = |b| Arc::new(Image::from_bytes(ImageFormat::Png, b));
         match r {
-            Read::Text(text, more) => {
-                let lines: Vec<SharedString> = text.lines().map(|l| SharedString::from(l.replace('\t', "    "))).collect();
+            Read::Said(s) => Content::Said(told(&s)),
+            Read::Archive(tree, sum, more) => {
+                let list = ListState::new(tree.len(), ListAlignment::Top, px(600.));
+                Content::Archive { tree: Arc::new(tree), sum, more, list }
+            }
+            Read::Text(lines, parts, more) => {
                 let list = ListState::new(lines.len(), ListAlignment::Top, px(600.));
-                Content::Text { lines: Arc::new(lines), more, list }
+                Content::Text { lines: Arc::new(lines), parts: Arc::new(parts), more, list }
             }
             Read::Png(b) => Content::Picture(png(b).into()),
             Read::File(p) => Content::Picture(p.into()),
@@ -243,8 +275,32 @@ impl Shell {
         let stage = || div().flex_1().min_h_0().flex().flex_col().items_center().justify_center().p(px(16.)).gap(px(12.));
         let body = match &k.content {
             Content::Loading => stage().into_any_element(),
-            Content::Text { lines, more, list } => {
-                let (l, more) = (lines.clone(), *more);
+            Content::Said(s) => stage().child(file_icon(&r.name, r.dir, 96.)).child(div().id("peek-said").role(Role::Label).aria_label(s.clone()).text_color(col.soft).child(face(s.clone())).seen()).into_any_element(),
+            Content::Archive { tree, sum, more, list } => {
+                let (l, more, n) = (tree.clone(), *more, tree.len());
+                let all = l.iter().take(400).map(|x| format!("{}{}", "  ".repeat(x.deep.min(DEEP)), x.name)).collect::<Vec<_>>().join("\n");
+                let sum = sum.map(|(files, bytes)| format!("{}, {}", tn(files, "{0} file", "{0} files"), size(bytes)));
+                div()
+                    .id("peeked-archive")
+                    .role(Role::Document)
+                    .aria_label(all)
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .p(px(16.))
+                    .children(sum.map(|s| div().id("peek-sum").role(Role::Label).aria_label(s.clone()).flex_none().pb(px(10.)).text_color(col.soft).child(face(s)).seen()))
+                    .child(div().flex_1().min_h_0().child(list_of(list, move |i| {
+                        let x = &l[i];
+                        let d = row().w_full().h(px(28.)).gap(px(10.)).pl(px(20. * x.deep.min(DEEP) as f32)).pr(px(16.)).child(file_icon(&x.name, x.dir, 17.)).child(cut_off(div()).flex_1().child(x.name.clone())).when(!x.dir, |d| d.child(div().flex_none().text_color(c().soft).child(size(x.size))));
+                        if more && i + 1 == n { div().child(d).child(only_start()).into_any_element() } else { d.into_any_element() }
+                    })))
+                    .vertical_scrollbar(list)
+                    .seen()
+            }
+            Content::Text { lines, parts, more, list } => {
+                let (l, parts, more) = (lines.clone(), parts.clone(), *more);
                 if lines.is_empty() {
                     stage().text_color(col.soft).child(face(t("This file is empty."))).into_any_element()
                 } else {
@@ -261,8 +317,12 @@ impl Shell {
                         .font_family("Consolas")
                         .text_size(px(13.))
                         .child(list_of(list, move |i| {
-                            let d = div().w_full().min_h(px(18.)).child(l[i].clone());
-                            if more && i + 1 == n { d.child(div().mt(px(14.)).text_color(c().soft).child(face(t("\n\n… Only the beginning is shown.").trim().to_string()))) } else { d }.into_any_element()
+                            let text = l[i].clone();
+                            let d = div().w_full().min_h(px(18.)).map(|d| match parts.get(i).filter(|p| !p.is_empty()) {
+                                Some(p) => d.child(StyledText::new(text).with_highlights(p.iter().map(|(r, p)| (r.clone(), HighlightStyle::color(part_colour(*p).into()))))),
+                                None => d.child(text),
+                            });
+                            if more && i + 1 == n { d.child(only_start()) } else { d }.into_any_element()
                         }))
                         .vertical_scrollbar(list)
                         .seen()
@@ -416,6 +476,23 @@ impl Shell {
             .child(div().my(px(10.)).font_weight(FontWeight::SEMIBOLD).child(face(name)))
             .children(facts.into_iter().map(|(n, v)| div().mt(px(8.)).child(div().text_size(px(11.)).text_color(k.soft).child(face(n))).child(v)))
             .into_any_element()
+    }
+}
+
+/// Folders deeper than this aren't set in any further.
+const DEEP: usize = 12;
+
+fn only_start() -> Div {
+    div().mt(px(14.)).text_color(c().soft).child(face(t("\n\n… Only the beginning is shown.").trim().to_string()))
+}
+fn part_colour(p: Part) -> Rgba {
+    let of = |dark, light| rgb(if is_light() { light } else { dark });
+    match p {
+        Part::Comment => c().soft,
+        Part::Word => c().accent,
+        Part::Text => of(0x4cc38a, 0x18794e),
+        Part::Number => of(0xb197fc, 0x6a3fc4),
+        Part::Name => of(0x74b0ff, 0x1f5fb8),
     }
 }
 

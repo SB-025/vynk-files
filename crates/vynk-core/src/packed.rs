@@ -7,7 +7,7 @@ use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{Local, NaiveDate, TimeZone};
 use parking_lot::Mutex;
@@ -18,6 +18,7 @@ use crate::entry::{DIRECTORY, Entry};
 use crate::library::{free, millis};
 use crate::paths::verbatim;
 use crate::places;
+use crate::view::natural_cmp;
 
 const ENDINGS: [&str; 8] = [".zip", ".7z", ".rar", ".tar", ".tar.gz", ".tgz", ".tar.zst", ".tzst"];
 
@@ -102,8 +103,16 @@ fn is_tar(file: &Path) -> bool {
     [".tar", ".tar.gz", ".tgz", ".tar.zst", ".tzst"].iter().any(|e| n.ends_with(e))
 }
 
-fn tar(file: &Path) -> Res<tar::Archive<Box<dyn Read>>> {
-    let f = BufReader::with_capacity(256 << 10, File::open(verbatim(file)).map_err(damaged)?);
+/// Reads until a moment, and fails from then on.
+struct Until<R>(R, Option<Instant>);
+impl<R: Read> Read for Until<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.1.is_some_and(|t| Instant::now() > t) { Err(io::ErrorKind::TimedOut.into()) } else { self.0.read(buf) }
+    }
+}
+
+fn tar(file: &Path, until: Option<Instant>) -> Res<tar::Archive<Box<dyn Read>>> {
+    let f = BufReader::with_capacity(256 << 10, Until(File::open(verbatim(file)).map_err(damaged)?, until));
     let n = file.to_string_lossy().to_lowercase();
     Ok(tar::Archive::new(if n.ends_with("gz") {
         Box::new(flate2::read::MultiGzDecoder::new(f))
@@ -131,11 +140,22 @@ pub(crate) fn check(file: &Path) -> Res<()> {
 
 /// Reads what is in an archive, or remembers it. Asks for a password with [`ZipError::Locked`] when even the names are secret.
 pub fn open(file: &Path) -> Res<Arc<Packed>> {
+    read(file, None).map(|r| r.0)
+}
+
+/// What is in an archive, for a quick look. A packed tar has to be read from start to end: after `time` it is
+/// what was found until then, and true.
+pub fn glance(file: &Path, time: Duration) -> Res<(Arc<Packed>, bool)> {
+    read(file, Some(Instant::now() + time))
+}
+
+fn read(file: &Path, until: Option<Instant>) -> Res<(Arc<Packed>, bool)> {
     let stamp = stamp(file)?;
     let password = PASSWORDS.lock().iter().find(|(p, _)| p == file).map(|(_, w)| w.clone());
     if let Some(p) = OPEN.lock().iter().find(|p| p.file == file && p.stamp == stamp && p.password == password) {
-        return Ok(p.clone());
+        return Ok((p.clone(), false));
     }
+    let mut cut = false;
     let (mut members, mut names, mut secret) = (Vec::new(), Vec::new(), false);
     let mut links = false;
     let mut add = |name: String, dir: bool, size: u64, modified: Option<SystemTime>| {
@@ -145,7 +165,11 @@ pub fn open(file: &Path) -> Res<Arc<Packed>> {
         Ok::<(), ZipError>(())
     };
     if is_tar(file) {
-        for e in tar(file)?.entries().map_err(damaged)? {
+        for e in tar(file, until)?.entries().map_err(damaged)? {
+            if until.is_some_and(|t| Instant::now() > t) {
+                cut = true;
+                break;
+            }
             let e = e.map_err(damaged)?;
             let kind = e.header().entry_type();
             let name = String::from_utf8_lossy(&e.path_bytes()).into_owned();
@@ -165,13 +189,16 @@ pub fn open(file: &Path) -> Res<Arc<Packed>> {
         }
     }
     let p = Arc::new(Packed { file: file.into(), stamp, members, names, password, secret, links });
+    if cut {
+        return Ok((p, true));
+    }
     let mut open = OPEN.lock();
     open.retain(|o| o.file != file);
     open.push(p.clone());
     if open.len() > 8 {
         open.remove(0);
     }
-    Ok(p)
+    Ok((p, false))
 }
 
 /// Tries a password and keeps it when it is the right one.
@@ -188,7 +215,64 @@ pub fn unlock(file: &Path, password: &str) -> Res<()> {
     Ok(())
 }
 
+/// A line of everything that is in an archive.
+pub struct Leaf {
+    pub name: String,
+    pub deep: usize,
+    pub dir: bool,
+    pub size: u64,
+}
+
 impl Packed {
+    /// Everything in it, each folder followed by what is in it; not more than `most` lines.
+    pub fn tree(&self, most: usize) -> Vec<Leaf> {
+        #[derive(Default)]
+        struct Node {
+            name: String,
+            dir: bool,
+            size: u64,
+            within: Vec<usize>,
+        }
+        let mut all = vec![Node::default()];
+        let mut known = HashMap::<(usize, String), usize>::new();
+        for m in &self.members {
+            let mut at = 0;
+            let mut parts = m.path.components().peekable();
+            while let Some(p) = parts.next() {
+                let name = p.as_os_str().to_string_lossy().into_owned();
+                let next = *known.entry((at, name.to_lowercase())).or_insert_with(|| {
+                    all.push(Node { name, ..Default::default() });
+                    let n = all.len() - 1;
+                    all[at].within.push(n);
+                    n
+                });
+                at = next;
+                if parts.peek().is_some() || m.dir {
+                    all[at].dir = true;
+                } else {
+                    all[at].size = m.size;
+                }
+            }
+        }
+        let (mut out, mut left) = (Vec::new(), vec![(0usize, 0usize)]);
+        while let Some((i, deep)) = left.pop() {
+            if i > 0 {
+                if out.len() == most {
+                    break;
+                }
+                out.push(Leaf { name: std::mem::take(&mut all[i].name), deep: deep - 1, dir: all[i].dir, size: all[i].size });
+            }
+            let mut within = std::mem::take(&mut all[i].within);
+            within.sort_by(|a, b| all[*b].dir.cmp(&all[*a].dir).then_with(|| natural_cmp(&all[*a].name, &all[*b].name)));
+            left.extend(within.into_iter().rev().map(|n| (n, deep + 1)));
+        }
+        out
+    }
+    /// How many files are in it, and their size when unpacked.
+    pub fn sum(&self) -> (usize, u64) {
+        self.members.iter().filter(|m| !m.dir).fold((0, 0), |(n, size), m| (n + 1, size.saturating_add(m.size)))
+    }
+
     /// Whether something in it is protected by a password.
     pub fn secret(&self) -> bool {
         self.secret || self.password.is_some()
@@ -393,7 +477,7 @@ impl Writer<'_> {
     fn from_tar(&mut self) -> Res<()> {
         let me = self.me;
         let mut buf = vec![0; 256 << 10];
-        for e in tar(&me.file)?.entries().map_err(damaged)? {
+        for e in tar(&me.file, None)?.entries().map_err(damaged)? {
             let mut e = e.map_err(damaged)?;
             let name = String::from_utf8_lossy(&e.path_bytes()).into_owned();
             if !e.header().entry_type().is_file() || !self.begin(&name).map_err(damaged)? {
@@ -551,6 +635,29 @@ mod tests {
             assert_eq!(fs::read_dir(&whole).unwrap().count(), 2);
         }
         assert!(split(&p("top")).is_none());
+    }
+
+    #[test]
+    fn shows_all_of_it() {
+        let d = tempfile::tempdir().unwrap();
+        let p = |s: &str| d.path().join(s);
+        fs::create_dir_all(p("top/deep")).unwrap();
+        fs::create_dir_all(p("top/none")).unwrap();
+        for (n, size) in [("top/deep/10.txt", 10), ("top/deep/9.txt", 9), ("top/a.txt", 1), ("z.txt", 2)] {
+            fs::write(p(n), "x".repeat(size)).unwrap();
+        }
+        for name in ["a.zip", "a.tar.gz"] {
+            assert!(Command::new(r"C:\Windows\System32\tar.exe").current_dir(d.path()).args(["-a", "-c", "-f", name, "z.txt", "top"]).status().unwrap().success());
+            // no time at all: nothing is found, and nothing is remembered
+            let (none, cut) = glance(&p(name), Duration::ZERO).map_or((0, true), |(a, c)| (a.sum().0, c));
+            assert!(name == "a.zip" || (none, cut) == (0, true));
+            let (a, cut) = glance(&p(name), Duration::from_secs(20)).unwrap();
+            assert!(!cut);
+            let seen: Vec<_> = a.tree(99).iter().map(|l| format!("{}{}{} {}", " ".repeat(l.deep), l.name, if l.dir { "/" } else { "" }, l.size)).collect();
+            assert_eq!(seen, ["top/ 0", " deep/ 0", "  9.txt 9", "  10.txt 10", " none/ 0", " a.txt 1", "z.txt 2"]);
+            assert_eq!(a.sum(), (4, 22));
+            assert_eq!(a.tree(2).len(), 2);
+        }
     }
 
     #[test]

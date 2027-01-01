@@ -39,7 +39,7 @@ Windows may warn about an unknown publisher, because the installer isn't signed 
 
 <img src="docs/pictures/preview.gif" width="100%" alt="Space opens a picture and the arrow keys go through the folder">
 
-Press <kbd>Space</kbd> for pictures, films, music, PDFs and text. The arrow keys go on to the next file.
+Press <kbd>Space</kbd> for pictures, films, music, PDFs, text, code in colours, and everything that is in an archive. The arrow keys go on to the next file.
 
 ## See what fills your disk
 
@@ -129,9 +129,8 @@ To try things without touching your own files, set `VYNK_HOME` to a folder that 
 
 ## Next
 
-1. Coloured code and archive contents in the preview
-2. File history while the app is closed
-3. Automatic updates, and a signed installer
+1. File history while the app is closed
+2. Automatic updates, and a signed installer
 
 ## Licence
 

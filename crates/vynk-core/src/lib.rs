@@ -6,6 +6,7 @@ pub mod ask;
 pub mod bin;
 pub mod brain;
 pub mod clipboard;
+pub mod code;
 pub mod convert;
 pub mod details;
 pub mod disk;

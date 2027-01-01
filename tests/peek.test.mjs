@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { run } from "./lib.mjs";
 
@@ -21,6 +22,16 @@ await run("peek", (h) => {
   fs.copyFileSync("C:/Windows/Media/Alarm01.wav", `${h}/Documents/d.wav`);
   fs.copyFileSync("app/res/icon.png", `${h}/Documents/e.png`);
   fs.writeFileSync(`${h}/Documents/f.bin`, Buffer.from([0, 1, 2, 0, 255]));
+  const more = `${h}/Pictures`;
+  fs.mkdirSync(`${more}/pack/inside`, { recursive: true });
+  fs.writeFileSync(`${more}/pack/inside/page.txt`, "x".repeat(3000));
+  fs.writeFileSync(`${more}/pack/top.txt`, "x".repeat(1000));
+  execFileSync("C:\\Windows\\System32\\tar.exe", ["-a", "-c", "-f", "a.zip", "pack"], { cwd: more });
+  fs.rmSync(`${more}/pack`, { recursive: true });
+  fs.writeFileSync(`${more}/b.zip`, "nonsense ".repeat(300));
+  fs.copyFileSync("app/src/look.rs", `${more}/c.rs`);
+  fs.writeFileSync(`${more}/d.html`, '<!-- a page -->\n<p class="big">Fish &amp; chips</p>\n<style>\np { color: #fa0; margin: 2px }\n</style>\n<script>\n// says hello\nconst n = 42;\nfunction hello(who) {\n  return `Hello ${who}`;\n}\n</script>\n');
+  fs.writeFileSync(`${more}/e.json`, '{\n\t"name": "VynK",\n\t"ready": true,\n\t"sizes": [1, 2.5]\n}\n');
   fs.mkdirSync(`${h}/Documents/sub/deep`, { recursive: true });
   fs.writeFileSync(`${h}/Documents/sub/big.txt`, "x".repeat(5000));
   fs.writeFileSync(`${h}/Documents/sub/deep/last.txt`, "x".repeat(1000));
@@ -54,6 +65,28 @@ await run("peek", (h) => {
   ok("closes", await until(async () => !(await find("role:dialog")).length));
   fs.renameSync(`${home}/Documents/d.wav`, `${home}/Documents/d2.wav`);
   ok("a played file is free again", fs.existsSync(`${home}/Documents/d2.wav`));
+
+  await open(`${home}\\Pictures`);
+  await click("a.zip");
+  await key("space");
+  ok("shows all that is in an archive", (await dialog("a.zip")) && (await text("document", /^pack\n {2}inside\n {4}page\.txt\n {2}top\.txt$/)), (await texts("document")).join());
+  ok("and how much that is", await text("label", /^2 files, 3\.9 KB$/), (await texts("label")).join(" | "));
+  await t.shot("archive");
+  await key("down");
+  ok("says why it can't look into one", (await dialog("b.zip")) && (await text("label", /isn't an archive, or it is damaged/)), (await texts("label")).join(" | "));
+  await key("down");
+  ok("shows a program", (await dialog("c.rs")) && (await text("document", /^\/\/! Colours/)));
+  await t.shot("code");
+  await key("down");
+  await dialog("d.html");
+  await text("document", /a page/);
+  await t.shot("page");
+  await key("down");
+  await dialog("e.json");
+  await text("document", /VynK/);
+  await t.shot("json");
+  await key("escape");
+  await open(`${home}\\Documents`);
 
   await key("alt-p");
   await click("sub");
