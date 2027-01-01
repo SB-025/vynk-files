@@ -9374,7 +9374,7 @@ dependencies = [
 
 [[package]]
 name = "vynk-core"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -9410,7 +9410,7 @@ dependencies = [
 
 [[package]]
 name = "vynk-files"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "futures",
  "gpui-kit",
