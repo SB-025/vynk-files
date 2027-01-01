@@ -641,5 +641,15 @@
 "Yellow": "黄",
 "Green": "緑",
 "Blue": "青",
-"Purple": "紫"
+"Purple": "紫",
+"Check copies": "コピーを確認する",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "コピーをディスクから読み直して、元のファイルと比べます。大きなファイルのコピーには時間がかかります。",
+"Copying to {0} was cut short.": "{0} へのコピーが途中で止まりました。",
+"Leave it as it is": "このままにする",
+"The drive or folder isn't there. Connect it, then continue.": "ドライブまたはフォルダーが見つかりません。接続してから続けてください。",
+"This copy can't be continued. Copy the files again.": "このコピーは続けられません。もう一度ファイルをコピーしてください。",
+"There isn't enough free space, or the folder can't be written to.": "空き容量が足りないか、フォルダーに書き込めません。",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "「{0}」のコピーが元のファイルと一致しなかったため、残しませんでした。ドライブが故障しかけている可能性があります。",
+"\"{0}\" is different there by now, so it was left alone.": "「{0}」はコピー先で内容が変わっているため、そのままにしました。",
+"\"{0}\" couldn't be copied: {1}": "「{0}」をコピーできませんでした: {1}"
 }

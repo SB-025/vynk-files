@@ -641,5 +641,15 @@
 "Yellow": "மஞ்சள்",
 "Green": "பச்சை",
 "Blue": "நீலம்",
-"Purple": "ஊதா"
+"Purple": "ஊதா",
+"Check copies": "நகல்களைச் சரிபார்",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "ஒவ்வொரு நகலையும் வட்டிலிருந்து மீண்டும் படித்து அசலுடன் ஒப்பிடுகிறது. பெரிய கோப்புகளை நகலெடுக்க அதிக நேரம் ஆகும்.",
+"Copying to {0} was cut short.": "{0} க்கு நகலெடுப்பது பாதியில் நின்றது.",
+"Leave it as it is": "அப்படியே விடு",
+"The drive or folder isn't there. Connect it, then continue.": "இயக்ககம் அல்லது கோப்புறை அங்கே இல்லை. அதை இணைத்துவிட்டுத் தொடரவும்.",
+"This copy can't be continued. Copy the files again.": "இந்த நகலெடுப்பைத் தொடர முடியாது. கோப்புகளை மீண்டும் நகலெடுக்கவும்.",
+"There isn't enough free space, or the folder can't be written to.": "போதுமான காலி இடம் இல்லை, அல்லது கோப்புறையில் எழுத முடியவில்லை.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "“{0}” இன் நகல் அசலைப் போல இல்லை, எனவே அது வைக்கப்படவில்லை. இயக்ககம் பழுதடைந்து வரலாம்.",
+"\"{0}\" is different there by now, so it was left alone.": "“{0}” அங்கே இப்போது வேறாக உள்ளது, எனவே அது தொடப்படவில்லை.",
+"\"{0}\" couldn't be copied: {1}": "“{0}” ஐ நகலெடுக்க முடியவில்லை: {1}"
 }

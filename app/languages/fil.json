@@ -641,5 +641,15 @@
 "Yellow": "Dilaw",
 "Green": "Berde",
 "Blue": "Asul",
-"Purple": "Lila"
+"Purple": "Lila",
+"Check copies": "Suriin ang mga kopya",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Binabasa muli ang bawat kopya mula sa disk at inihahambing ito sa orihinal. Mas matagal kopyahin ang malalaking file.",
+"Copying to {0} was cut short.": "Naputol ang pagkopya sa {0}.",
+"Leave it as it is": "Hayaan na lang",
+"The drive or folder isn't there. Connect it, then continue.": "Wala roon ang drive o folder. Ikonekta ito, saka magpatuloy.",
+"This copy can't be continued. Copy the files again.": "Hindi maipagpapatuloy ang pagkopyang ito. Kopyahin muli ang mga file.",
+"There isn't enough free space, or the folder can't be written to.": "Kulang ang libreng espasyo, o hindi masulatan ang folder.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "Hindi kapareho ng orihinal ang kopya ng “{0}” kaya hindi ito itinabi. Baka nasisira na ang drive.",
+"\"{0}\" is different there by now, so it was left alone.": "Iba na ang “{0}” doon ngayon kaya hindi ito ginalaw.",
+"\"{0}\" couldn't be copied: {1}": "Hindi nakopya ang “{0}”: {1}"
 }

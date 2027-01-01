@@ -641,5 +641,15 @@
 "Yellow": "Κίτρινο",
 "Green": "Πράσινο",
 "Blue": "Μπλε",
-"Purple": "Μοβ"
+"Purple": "Μοβ",
+"Check copies": "Έλεγχος αντιγράφων",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Διαβάζει ξανά κάθε αντίγραφο από τον δίσκο και το συγκρίνει με το πρωτότυπο. Τα μεγάλα αρχεία αργούν περισσότερο να αντιγραφούν.",
+"Copying to {0} was cut short.": "Η αντιγραφή στο {0} διακόπηκε.",
+"Leave it as it is": "Να μείνει όπως είναι",
+"The drive or folder isn't there. Connect it, then continue.": "Η μονάδα ή ο φάκελος δεν υπάρχει. Συνδέστε τη μονάδα και μετά συνεχίστε.",
+"This copy can't be continued. Copy the files again.": "Αυτή η αντιγραφή δεν μπορεί να συνεχιστεί. Αντιγράψτε ξανά τα αρχεία.",
+"There isn't enough free space, or the folder can't be written to.": "Δεν υπάρχει αρκετός ελεύθερος χώρος ή δεν επιτρέπεται η εγγραφή στον φάκελο.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "Το αντίγραφο του «{0}» δεν ήταν ίδιο με το πρωτότυπο και δεν κρατήθηκε. Ίσως ο δίσκος χαλάει.",
+"\"{0}\" is different there by now, so it was left alone.": "Το «{0}» είναι πλέον διαφορετικό εκεί, οπότε δεν πειράχτηκε.",
+"\"{0}\" couldn't be copied: {1}": "Δεν ήταν δυνατή η αντιγραφή του «{0}»: {1}"
 }

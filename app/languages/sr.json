@@ -641,5 +641,15 @@
 "Yellow": "Жута",
 "Green": "Зелена",
 "Blue": "Плава",
-"Purple": "Љубичаста"
+"Purple": "Љубичаста",
+"Check copies": "Проверавај копије",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Сваку копију поново чита са диска и пореди је са оригиналом. Копирање великих датотека траје дуже.",
+"Copying to {0} was cut short.": "Копирање у {0} је прекинуто.",
+"Leave it as it is": "Остави како јесте",
+"The drive or folder isn't there. Connect it, then continue.": "Диска или фасцикле нема. Повежите га, па наставите.",
+"This copy can't be continued. Copy the files again.": "Ово копирање не може да се настави. Копирајте датотеке поново.",
+"There isn't enough free space, or the folder can't be written to.": "Нема довољно слободног простора или у фасциклу не може да се пише.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "Копија „{0}“ није била иста као оригинал, па није задржана. Диск се можда квари.",
+"\"{0}\" is different there by now, so it was left alone.": "„{0}“ је тамо сада другачији, па није диран.",
+"\"{0}\" couldn't be copied: {1}": "„{0}“ није могло да се копира: {1}"
 }

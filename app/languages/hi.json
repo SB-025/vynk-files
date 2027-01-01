@@ -641,5 +641,15 @@
 "Yellow": "पीला",
 "Green": "हरा",
 "Blue": "नीला",
-"Purple": "बैंगनी"
+"Purple": "बैंगनी",
+"Check copies": "कॉपी की जाँच करें",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "हर कॉपी को डिस्क से फिर पढ़कर मूल फ़ाइल से मिलाता है। बड़ी फ़ाइलें कॉपी करने में ज़्यादा समय लगता है।",
+"Copying to {0} was cut short.": "{0} में कॉपी करना बीच में रुक गया।",
+"Leave it as it is": "जैसा है वैसा रहने दें",
+"The drive or folder isn't there. Connect it, then continue.": "ड्राइव या फ़ोल्डर वहाँ नहीं है। उसे जोड़ें, फिर जारी रखें।",
+"This copy can't be continued. Copy the files again.": "यह कॉपी जारी नहीं रखी जा सकती। फ़ाइलें फिर से कॉपी करें।",
+"There isn't enough free space, or the folder can't be written to.": "पर्याप्त खाली जगह नहीं है, या फ़ोल्डर में लिखा नहीं जा सकता।",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "“{0}” की कॉपी मूल जैसी नहीं थी, इसलिए उसे नहीं रखा गया। शायद ड्राइव ख़राब हो रही है।",
+"\"{0}\" is different there by now, so it was left alone.": "“{0}” वहाँ अब अलग है, इसलिए उसे नहीं छेड़ा गया।",
+"\"{0}\" couldn't be copied: {1}": "“{0}” कॉपी नहीं हो सकी: {1}"
 }

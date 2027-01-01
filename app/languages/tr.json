@@ -641,5 +641,15 @@
 "Yellow": "Sarı",
 "Green": "Yeşil",
 "Blue": "Mavi",
-"Purple": "Mor"
+"Purple": "Mor",
+"Check copies": "Kopyaları denetle",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Her kopyayı diskten yeniden okur ve aslıyla karşılaştırır. Büyük dosyaların kopyalanması daha uzun sürer.",
+"Copying to {0} was cut short.": "{0} konumuna kopyalama yarıda kaldı.",
+"Leave it as it is": "Olduğu gibi bırak",
+"The drive or folder isn't there. Connect it, then continue.": "Sürücü veya klasör yerinde değil. Bağlayın, sonra devam edin.",
+"This copy can't be continued. Copy the files again.": "Bu kopyalamaya devam edilemiyor. Dosyaları yeniden kopyalayın.",
+"There isn't enough free space, or the folder can't be written to.": "Yeterli boş alan yok veya klasöre yazılamıyor.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "“{0}” kopyası aslıyla aynı değildi, bu yüzden saklanmadı. Sürücü bozuluyor olabilir.",
+"\"{0}\" is different there by now, so it was left alone.": "“{0}” orada artık farklı, bu yüzden dokunulmadı.",
+"\"{0}\" couldn't be copied: {1}": "“{0}” kopyalanamadı: {1}"
 }

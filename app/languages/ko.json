@@ -641,5 +641,15 @@
 "Yellow": "노랑",
 "Green": "초록",
 "Blue": "파랑",
-"Purple": "보라"
+"Purple": "보라",
+"Check copies": "복사본 확인",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "복사본을 디스크에서 다시 읽어 원본과 비교합니다. 큰 파일은 복사하는 데 더 오래 걸립니다.",
+"Copying to {0} was cut short.": "{0}(으)로 복사하던 작업이 중단되었습니다.",
+"Leave it as it is": "그대로 두기",
+"The drive or folder isn't there. Connect it, then continue.": "드라이브나 폴더가 없습니다. 연결한 다음 계속하세요.",
+"This copy can't be continued. Copy the files again.": "이 복사는 계속할 수 없습니다. 파일을 다시 복사하세요.",
+"There isn't enough free space, or the folder can't be written to.": "여유 공간이 부족하거나 폴더에 쓸 수 없습니다.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "“{0}”의 복사본이 원본과 달라서 남기지 않았습니다. 드라이브에 문제가 있을 수 있습니다.",
+"\"{0}\" is different there by now, so it was left alone.": "“{0}”은(는) 그곳에서 이미 달라져 그대로 두었습니다.",
+"\"{0}\" couldn't be copied: {1}": "“{0}”을(를) 복사할 수 없습니다: {1}"
 }

@@ -641,5 +641,15 @@
 "Yellow": "เหลือง",
 "Green": "เขียว",
 "Blue": "น้ำเงิน",
-"Purple": "ม่วง"
+"Purple": "ม่วง",
+"Check copies": "ตรวจสอบสำเนา",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "อ่านสำเนาทุกไฟล์จากดิสก์อีกครั้งแล้วเทียบกับต้นฉบับ ไฟล์ใหญ่จะใช้เวลาคัดลอกนานขึ้น",
+"Copying to {0} was cut short.": "การคัดลอกไปยัง {0} หยุดกลางคัน",
+"Leave it as it is": "ปล่อยไว้อย่างนี้",
+"The drive or folder isn't there. Connect it, then continue.": "ไม่พบไดรฟ์หรือโฟลเดอร์ เชื่อมต่อก่อน แล้วทำต่อ",
+"This copy can't be continued. Copy the files again.": "ทำการคัดลอกนี้ต่อไม่ได้ โปรดคัดลอกไฟล์ใหม่",
+"There isn't enough free space, or the folder can't be written to.": "พื้นที่ว่างไม่พอ หรือเขียนลงในโฟลเดอร์ไม่ได้",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "สำเนาของ “{0}” ไม่ตรงกับต้นฉบับ จึงไม่ได้เก็บไว้ ไดรฟ์อาจกำลังเสีย",
+"\"{0}\" is different there by now, so it was left alone.": "“{0}” ที่นั่นเปลี่ยนไปแล้ว จึงไม่ได้แตะต้อง",
+"\"{0}\" couldn't be copied: {1}": "คัดลอก “{0}” ไม่ได้: {1}"
 }

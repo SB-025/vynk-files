@@ -641,5 +641,15 @@
 "Yellow": "លឿង",
 "Green": "បៃតង",
 "Blue": "ខៀវ",
-"Purple": "ស្វាយ"
+"Purple": "ស្វាយ",
+"Check copies": "ពិនិត្យច្បាប់ចម្លង",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "អានច្បាប់ចម្លងនីមួយៗពីថាសម្ដងទៀត ហើយប្រៀបធៀបជាមួយច្បាប់ដើម។ ឯកសារធំៗចំណាយពេលចម្លងយូរជាង។",
+"Copying to {0} was cut short.": "ការចម្លងទៅ {0} ត្រូវបានកាត់ផ្ដាច់។",
+"Leave it as it is": "ទុកវាដូចដែលវាមាន",
+"The drive or folder isn't there. Connect it, then continue.": "ដ្រាយ ឬថតមិននៅទីនោះទេ។ សូមភ្ជាប់វា រួចបន្ត។",
+"This copy can't be continued. Copy the files again.": "ការចម្លងនេះមិនអាចបន្តបានទេ។ សូមចម្លងឯកសារម្ដងទៀត។",
+"There isn't enough free space, or the folder can't be written to.": "ទំហំទំនេរមិនគ្រប់គ្រាន់ ឬមិនអាចសរសេរចូលថតបានទេ។",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "ច្បាប់ចម្លងនៃ “{0}” មិនដូចច្បាប់ដើមទេ ដូច្នេះវាមិនត្រូវបានរក្សាទុកទេ។ ដ្រាយអាចនឹងកំពុងខូច។",
+"\"{0}\" is different there by now, so it was left alone.": "“{0}” នៅទីនោះខុសគ្នាហើយឥឡូវនេះ ដូច្នេះវាមិនត្រូវបានប៉ះពាល់ទេ។",
+"\"{0}\" couldn't be copied: {1}": "មិនអាចចម្លង “{0}” បានទេ៖ {1}"
 }

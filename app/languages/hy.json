@@ -641,5 +641,15 @@
 "Yellow": "Դեղին",
 "Green": "Կանաչ",
 "Blue": "Կապույտ",
-"Purple": "Մանուշակագույն"
+"Purple": "Մանուշակագույն",
+"Check copies": "Ստուգել պատճենները",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Ամեն պատճեն նորից կարդում է սկավառակից և համեմատում բնօրինակի հետ։ Մեծ ֆայլերի պատճենումն ավելի երկար է տևում։",
+"Copying to {0} was cut short.": "{0} պատճենումն ընդհատվել է։",
+"Leave it as it is": "Թողնել այնպես, ինչպես կա",
+"The drive or folder isn't there. Connect it, then continue.": "Սկավառակը կամ պանակը չկա։ Միացրեք այն, հետո շարունակեք։",
+"This copy can't be continued. Copy the files again.": "Այս պատճենումը հնարավոր չէ շարունակել։ Նորից պատճենեք ֆայլերը։",
+"There isn't enough free space, or the folder can't be written to.": "Ազատ տեղը չի բավականացնում, կամ պանակում հնարավոր չէ գրել։",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "«{0}» ֆայլի պատճենը նման չէր բնօրինակին, ուստի չպահվեց։ Սկավառակը գուցե փչանում է։",
+"\"{0}\" is different there by now, so it was left alone.": "«{0}» ֆայլն այնտեղ արդեն ուրիշ է, ուստի այն չփոխվեց։",
+"\"{0}\" couldn't be copied: {1}": "Չհաջողվեց պատճենել «{0}» ֆայլը՝ {1}"
 }

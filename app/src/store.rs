@@ -34,6 +34,8 @@ pub struct Store {
     pub details: bool,
     pub recent: bool,
     pub keep_tabs: bool,
+    /// Compare every copy with its original.
+    pub check: bool,
     pub tabs: Vec<Kept>,
     pub active: usize,
     pub favourites: Vec<String>,
@@ -49,7 +51,7 @@ static NOW: Mutex<Option<Store>> = Mutex::new(None);
 impl Default for Store {
     fn default() -> Self {
         Self {
-            language: String::new(), theme: String::new(), still: false, sort: "name".into(), desc: false, hidden: false, group: "none".into(), layout: "list".into(), details: false, recent: true, keep_tabs: true,
+            language: String::new(), theme: String::new(), still: false, sort: "name".into(), desc: false, hidden: false, group: "none".into(), layout: "list".into(), details: false, recent: true, keep_tabs: true, check: true,
             tabs: Vec::new(), active: 0, favourites: Vec::new(), smart: None, keys: Default::default(), second: false,
         }
     }

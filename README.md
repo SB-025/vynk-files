@@ -31,6 +31,7 @@ Windows may warn about an unknown publisher, because the installer isn't signed 
 <img src="docs/pictures/undo.gif" width="100%" alt="Five pictures are deleted and brought back with Undo">
 
 - **Undo and redo** for deleting, moving, renaming, copying and changing archives.
+- **Copies that are checked.** Each one is read back from the disk and compared with the original before it gets its name. After a crash, a power cut or a pulled-out drive, VynK Files offers to go on with the copy. (Where a name is already taken, Windows does the copying and asks its questions; those copies, and moves, aren't checked.)
 - **Earlier versions** of your documents, kept while VynK Files is open (you turn this on).
 - **Folder rules** that show what would happen first, and never replace a file or delete one for good.
 
@@ -110,7 +111,7 @@ Rules that keep it fast and safe:
 
 - The file list stays in the engine. The window asks only for the rows on screen.
 - The window names files by id. An id that is no longer on show is refused, so a filtered-out or replaced file is never acted on.
-- Move, rename and delete go through Windows' own engine, with its conflict questions and Recycle Bin. Copies are made several files at a time by our own (`fastcopy.rs`), which only ever makes new files: when a name is taken or anything else is out of the ordinary, Windows' engine does it.
+- Move, rename and delete go through Windows' own engine, with its conflict questions and Recycle Bin. Copies are made several files at a time by our own (`fastcopy.rs`), which only ever makes new files: when a name is taken or anything else is out of the ordinary, Windows' engine does it. A file is called `~vynk-….part` until it is complete and compared, and a note on the disk lets a copy go on that was cut short.
 - Disk work never runs on the window's thread.
 - Folder rules never replace a file or delete one for good, wait until a file has stopped changing, and leave alone what the user puts back.
 - Texts are written in English in the code and looked up in `app/languages`; `node tests/languages.mjs` finds what a language lacks. Searches such as "pdfs this month" are understood in English only.
@@ -128,10 +129,9 @@ To try things without touching your own files, set `VYNK_HOME` to a folder that 
 
 ## Next
 
-1. Checking copies, and continuing one after a crash
-2. Coloured code and archive contents in the preview
-3. File history while the app is closed
-4. Automatic updates, and a signed installer
+1. Coloured code and archive contents in the preview
+2. File history while the app is closed
+3. Automatic updates, and a signed installer
 
 ## Licence
 

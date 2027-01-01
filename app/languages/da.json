@@ -641,5 +641,15 @@
 "Yellow": "Gul",
 "Green": "Grøn",
 "Blue": "Blå",
-"Purple": "Lilla"
+"Purple": "Lilla",
+"Check copies": "Kontrollér kopier",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Læser hver kopi igen fra disken og sammenligner den med originalen. Store filer tager længere tid at kopiere.",
+"Copying to {0} was cut short.": "Kopieringen til {0} blev afbrudt.",
+"Leave it as it is": "Lad det være, som det er",
+"The drive or folder isn't there. Connect it, then continue.": "Drevet eller mappen er der ikke. Tilslut det, og fortsæt så.",
+"This copy can't be continued. Copy the files again.": "Denne kopiering kan ikke fortsættes. Kopiér filerne igen.",
+"There isn't enough free space, or the folder can't be written to.": "Der er ikke nok ledig plads, eller der kan ikke skrives i mappen.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "Kopien af “{0}” var ikke som originalen og blev derfor ikke beholdt. Drevet er måske ved at gå i stykker.",
+"\"{0}\" is different there by now, so it was left alone.": "“{0}” er anderledes der nu, så den blev ladt i fred.",
+"\"{0}\" couldn't be copied: {1}": "“{0}” kunne ikke kopieres: {1}"
 }

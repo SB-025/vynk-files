@@ -641,5 +641,15 @@
 "Yellow": "Жълто",
 "Green": "Зелено",
 "Blue": "Синьо",
-"Purple": "Лилаво"
+"Purple": "Лилаво",
+"Check copies": "Проверка на копията",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Прочита всяко копие отново от диска и го сравнява с оригинала. Големите файлове се копират по-дълго.",
+"Copying to {0} was cut short.": "Копирането в {0} беше прекъснато.",
+"Leave it as it is": "Остави го така",
+"The drive or folder isn't there. Connect it, then continue.": "Дискът или папката ги няма. Свържете ги и продължете.",
+"This copy can't be continued. Copy the files again.": "Това копиране не може да продължи. Копирайте файловете отново.",
+"There isn't enough free space, or the folder can't be written to.": "Няма достатъчно свободно място или в папката не може да се записва.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "Копието на „{0}“ не съвпадна с оригинала и не беше запазено. Дискът може би се поврежда.",
+"\"{0}\" is different there by now, so it was left alone.": "„{0}“ там вече е различен, затова не беше променян.",
+"\"{0}\" couldn't be copied: {1}": "„{0}“ не можа да се копира: {1}"
 }

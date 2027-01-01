@@ -106,3 +106,9 @@ The two PCs aren't paired any more. Pair them again.
 Another PC answered in its place, so nothing was sent.
 The other PC's answer couldn't be understood. Both need the same version of VynK Files.
 On the other PC: {0}
+The drive or folder isn't there. Connect it, then continue.
+This copy can't be continued. Copy the files again.
+There isn't enough free space, or the folder can't be written to.
+The copy of "{0}" wasn't like the original, so it wasn't kept. The drive may be failing.
+"{0}" is different there by now, so it was left alone.
+"{0}" couldn't be copied: {1}

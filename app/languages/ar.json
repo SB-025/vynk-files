@@ -641,5 +641,15 @@
 "Yellow": "أصفر",
 "Green": "أخضر",
 "Blue": "أزرق",
-"Purple": "بنفسجي"
+"Purple": "بنفسجي",
+"Check copies": "التحقق من النسخ",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "يقرأ كل نسخة من القرص مرة أخرى ويقارنها بالأصل. يستغرق نسخ الملفات الكبيرة وقتًا أطول.",
+"Copying to {0} was cut short.": "توقف النسخ إلى {0} قبل أن يكتمل.",
+"Leave it as it is": "اتركه كما هو",
+"The drive or folder isn't there. Connect it, then continue.": "محرك الأقراص أو المجلد غير موجود. قم بتوصيله ثم تابع.",
+"This copy can't be continued. Copy the files again.": "لا يمكن متابعة هذا النسخ. انسخ الملفات من جديد.",
+"There isn't enough free space, or the folder can't be written to.": "لا توجد مساحة خالية كافية، أو لا يمكن الكتابة في المجلد.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "لم تكن نسخة \"{0}\" مطابقة للأصل، فلم يتم الاحتفاظ بها. قد يكون محرك الأقراص على وشك التعطل.",
+"\"{0}\" is different there by now, so it was left alone.": "أصبح \"{0}\" مختلفًا هناك الآن، فتُرك كما هو.",
+"\"{0}\" couldn't be copied: {1}": "تعذر نسخ \"{0}\": {1}"
 }

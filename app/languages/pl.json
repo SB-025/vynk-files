@@ -641,5 +641,15 @@
 "Yellow": "Żółty",
 "Green": "Zielony",
 "Blue": "Niebieski",
-"Purple": "Fioletowy"
+"Purple": "Fioletowy",
+"Check copies": "Sprawdzaj kopie",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Odczytuje każdą kopię ponownie z dysku i porównuje ją z oryginałem. Kopiowanie dużych plików trwa dłużej.",
+"Copying to {0} was cut short.": "Kopiowanie do {0} zostało przerwane.",
+"Leave it as it is": "Zostaw, jak jest",
+"The drive or folder isn't there. Connect it, then continue.": "Nie ma tego dysku lub folderu. Podłącz go, a potem kontynuuj.",
+"This copy can't be continued. Copy the files again.": "Tego kopiowania nie można kontynuować. Skopiuj pliki jeszcze raz.",
+"There isn't enough free space, or the folder can't be written to.": "Brakuje wolnego miejsca albo w folderze nie można zapisywać.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "Kopia „{0}” różniła się od oryginału, więc jej nie zachowano. Dysk może się psuć.",
+"\"{0}\" is different there by now, so it was left alone.": "„{0}” jest tam teraz inny, więc pozostał nietknięty.",
+"\"{0}\" couldn't be copied: {1}": "Nie udało się skopiować „{0}”: {1}"
 }

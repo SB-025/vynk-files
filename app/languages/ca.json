@@ -641,5 +641,15 @@
 "Yellow": "Groc",
 "Green": "Verd",
 "Blue": "Blau",
-"Purple": "Lila"
+"Purple": "Lila",
+"Check copies": "Comprova les còpies",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Torna a llegir cada còpia del disc i la compara amb l’original. Els fitxers grans triguen més a copiar-se.",
+"Copying to {0} was cut short.": "La còpia a {0} es va interrompre.",
+"Leave it as it is": "Deixa-ho tal com està",
+"The drive or folder isn't there. Connect it, then continue.": "La unitat o la carpeta no hi és. Connecteu-la i continueu.",
+"This copy can't be continued. Copy the files again.": "Aquesta còpia no es pot continuar. Torneu a copiar els fitxers.",
+"There isn't enough free space, or the folder can't be written to.": "No hi ha prou espai lliure o no es pot escriure a la carpeta.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "La còpia de «{0}» no era igual que l’original i no s’ha conservat. Potser la unitat està fallant.",
+"\"{0}\" is different there by now, so it was left alone.": "«{0}» ara hi és diferent, així que no s’ha tocat.",
+"\"{0}\" couldn't be copied: {1}": "No s’ha pogut copiar «{0}»: {1}"
 }

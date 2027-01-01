@@ -641,5 +641,15 @@
 "Yellow": "黃色",
 "Green": "綠色",
 "Blue": "藍色",
-"Purple": "紫色"
+"Purple": "紫色",
+"Check copies": "檢查複本",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "從磁碟重新讀取每個複本，並與原始檔案比較。複製大型檔案會更久。",
+"Copying to {0} was cut short.": "複製到 {0} 時中斷了。",
+"Leave it as it is": "維持現狀",
+"The drive or folder isn't there. Connect it, then continue.": "磁碟機或資料夾不在。請先連接，然後繼續。",
+"This copy can't be continued. Copy the files again.": "無法繼續這次複製。請重新複製檔案。",
+"There isn't enough free space, or the folder can't be written to.": "可用空間不足，或無法寫入該資料夾。",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "「{0}」的複本與原始檔案不一致，因此沒有保留。磁碟機可能即將損壞。",
+"\"{0}\" is different there by now, so it was left alone.": "那裡的「{0}」現在已經不同，因此沒有更動它。",
+"\"{0}\" couldn't be copied: {1}": "無法複製「{0}」：{1}"
 }

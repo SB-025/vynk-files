@@ -641,5 +641,15 @@
 "Yellow": "E verdhë",
 "Green": "E gjelbër",
 "Blue": "Blu",
-"Purple": "Vjollcë"
+"Purple": "Vjollcë",
+"Check copies": "Kontrollo kopjet",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "E lexon sërish çdo kopje nga disku dhe e krahason me origjinalin. Skedarët e mëdhenj kërkojnë më shumë kohë.",
+"Copying to {0} was cut short.": "Kopjimi te {0} u ndërpre.",
+"Leave it as it is": "Lëre siç është",
+"The drive or folder isn't there. Connect it, then continue.": "Disku ose dosja nuk është aty. Lidheni, pastaj vazhdoni.",
+"This copy can't be continued. Copy the files again.": "Ky kopjim nuk mund të vazhdohet. Kopjojini sërish skedarët.",
+"There isn't enough free space, or the folder can't be written to.": "Nuk ka hapësirë të lirë të mjaftueshme, ose në dosje nuk mund të shkruhet.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "Kopja e “{0}” nuk ishte si origjinali, prandaj nuk u mbajt. Disku mund të jetë duke u prishur.",
+"\"{0}\" is different there by now, so it was left alone.": "“{0}” atje tani është ndryshe, prandaj nuk u prek.",
+"\"{0}\" couldn't be copied: {1}": "“{0}” nuk mund të kopjohej: {1}"
 }

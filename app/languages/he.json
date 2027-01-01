@@ -641,5 +641,15 @@
 "Yellow": "צהוב",
 "Green": "ירוק",
 "Blue": "כחול",
-"Purple": "סגול"
+"Purple": "סגול",
+"Check copies": "בדיקת עותקים",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "קורא כל עותק שוב מהדיסק ומשווה אותו למקור. העתקת קבצים גדולים נמשכת זמן רב יותר.",
+"Copying to {0} was cut short.": "ההעתקה אל {0} נקטעה.",
+"Leave it as it is": "להשאיר כמו שזה",
+"The drive or folder isn't there. Connect it, then continue.": "הכונן או התיקייה אינם שם. חברו אותם ואז המשיכו.",
+"This copy can't be continued. Copy the files again.": "אי אפשר להמשיך את ההעתקה הזו. העתיקו את הקבצים שוב.",
+"There isn't enough free space, or the folder can't be written to.": "אין מספיק מקום פנוי, או שאי אפשר לכתוב בתיקייה.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "העותק של \"{0}\" לא היה זהה למקור ולכן לא נשמר. ייתכן שהכונן מתקלקל.",
+"\"{0}\" is different there by now, so it was left alone.": "\"{0}\" כבר שונה שם, ולכן לא נגענו בו.",
+"\"{0}\" couldn't be copied: {1}": "לא ניתן היה להעתיק את \"{0}\": {1}"
 }

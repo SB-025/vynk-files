@@ -54,6 +54,8 @@ fn to_entry(d: &WIN32_FIND_DATAW) -> Option<Entry> {
         Ok(n) => (n, None),
         Err(_) => (String::from_utf16_lossy(units), Some(OsString::from_wide(units))),
     };
+    // what is still being copied shows only among the hidden files
+    let attrs = if crate::fastcopy::is_part(&name) { d.dwFileAttributes | crate::entry::HIDDEN } else { d.dwFileAttributes };
     let ticks = (d.ftLastWriteTime.dwHighDateTime as i64) << 32 | d.ftLastWriteTime.dwLowDateTime as i64;
     Some(Entry {
         id: 0,
@@ -61,7 +63,7 @@ fn to_entry(d: &WIN32_FIND_DATAW) -> Option<Entry> {
         raw,
         size: (d.nFileSizeHigh as u64) << 32 | d.nFileSizeLow as u64,
         modified: ticks / 10_000 - 11_644_473_600_000,
-        attrs: d.dwFileAttributes,
+        attrs,
         folder: None,
         rank: 0,
         note: None,

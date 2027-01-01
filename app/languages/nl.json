@@ -641,5 +641,15 @@
 "Yellow": "Geel",
 "Green": "Groen",
 "Blue": "Blauw",
-"Purple": "Paars"
+"Purple": "Paars",
+"Check copies": "Kopieën controleren",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Leest elke kopie opnieuw van de schijf en vergelijkt die met het origineel. Grote bestanden kopiëren duurt langer.",
+"Copying to {0} was cut short.": "Het kopiëren naar {0} is onderbroken.",
+"Leave it as it is": "Zo laten",
+"The drive or folder isn't there. Connect it, then continue.": "Het station of de map is er niet. Sluit het aan en ga dan verder.",
+"This copy can't be continued. Copy the files again.": "Dit kopiëren kan niet worden voortgezet. Kopieer de bestanden opnieuw.",
+"There isn't enough free space, or the folder can't be written to.": "Er is niet genoeg vrije ruimte, of er kan niet in de map worden geschreven.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "De kopie van “{0}” was niet gelijk aan het origineel en is niet bewaard. Misschien gaat het station kapot.",
+"\"{0}\" is different there by now, so it was left alone.": "“{0}” is daar inmiddels anders en is daarom met rust gelaten.",
+"\"{0}\" couldn't be copied: {1}": "“{0}” kon niet worden gekopieerd: {1}"
 }

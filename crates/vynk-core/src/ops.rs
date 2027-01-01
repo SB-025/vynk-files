@@ -134,9 +134,9 @@ pub fn transfer(kind: Transfer, sources: &[PathBuf], dest: &Path, ui: Ui) -> Don
 }
 
 /// The same, but quicker where nothing has to be asked. Windows' engine does the rest.
-pub fn transfer_fast(kind: Transfer, sources: &[PathBuf], dest: &Path, ui: Ui, progress: crate::archive::Progress) -> Done {
+pub fn transfer_fast(kind: Transfer, sources: &[PathBuf], dest: &Path, ui: Ui, care: &crate::fastcopy::Care, progress: crate::archive::Progress) -> Done {
     if kind == Transfer::Copy
-        && let Some(done) = crate::fastcopy::copy(sources, dest, progress)
+        && let Some(done) = crate::fastcopy::copy(sources, dest, care, progress)
     {
         return done;
     }

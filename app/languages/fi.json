@@ -641,5 +641,15 @@
 "Yellow": "Keltainen",
 "Green": "Vihreä",
 "Blue": "Sininen",
-"Purple": "Violetti"
+"Purple": "Violetti",
+"Check copies": "Tarkista kopiot",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Lukee jokaisen kopion uudelleen levyltä ja vertaa sitä alkuperäiseen. Suurten tiedostojen kopiointi kestää kauemmin.",
+"Copying to {0} was cut short.": "Kopiointi kohteeseen {0} keskeytyi.",
+"Leave it as it is": "Jätä ennalleen",
+"The drive or folder isn't there. Connect it, then continue.": "Asemaa tai kansiota ei ole. Liitä se ja jatka sitten.",
+"This copy can't be continued. Copy the files again.": "Tätä kopiointia ei voi jatkaa. Kopioi tiedostot uudelleen.",
+"There isn't enough free space, or the folder can't be written to.": "Vapaata tilaa ei ole tarpeeksi, tai kansioon ei voi kirjoittaa.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "Kohteen ”{0}” kopio ei vastannut alkuperäistä, joten sitä ei säilytetty. Asema saattaa olla hajoamassa.",
+"\"{0}\" is different there by now, so it was left alone.": "”{0}” on siellä nyt erilainen, joten siihen ei koskettu.",
+"\"{0}\" couldn't be copied: {1}": "Kohdetta ”{0}” ei voitu kopioida: {1}"
 }

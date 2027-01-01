@@ -641,5 +641,15 @@
 "Yellow": "Geltona",
 "Green": "Žalia",
 "Blue": "Mėlyna",
-"Purple": "Violetinė"
+"Purple": "Violetinė",
+"Check copies": "Tikrinti kopijas",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Kiekvieną kopiją dar kartą nuskaito iš disko ir palygina su originalu. Dideli failai kopijuojami ilgiau.",
+"Copying to {0} was cut short.": "Kopijavimas į {0} nutrūko.",
+"Leave it as it is": "Palikti, kaip yra",
+"The drive or folder isn't there. Connect it, then continue.": "Disko arba aplanko nėra. Prijunkite ir tęskite.",
+"This copy can't be continued. Copy the files again.": "Šio kopijavimo tęsti negalima. Nukopijuokite failus iš naujo.",
+"There isn't enough free space, or the folder can't be written to.": "Trūksta laisvos vietos arba į aplanką negalima rašyti.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "„{0}“ kopija nesutapo su originalu, todėl ji nepalikta. Galbūt diskas genda.",
+"\"{0}\" is different there by now, so it was left alone.": "„{0}“ ten jau kitoks, todėl jis nepaliestas.",
+"\"{0}\" couldn't be copied: {1}": "Nepavyko nukopijuoti „{0}“: {1}"
 }

@@ -272,6 +272,8 @@ pub struct Shell {
     pub toast: Option<Toast>,
     pub works: Vec<Work>,
     pub copies: Vec<(u32, String, bool)>,
+    /// Copies that were cut short.
+    pub halted: Vec<vynk_core::fastcopy::Note>,
     pub finder: Finder,
     pub pictures: HashMap<String, Picture>,
     /// In the order they were made, to let go of the oldest.
@@ -313,6 +315,7 @@ impl Shell {
     pub fn new(tabs: Option<Vec<Kept>>, first: Vec<String>, store: Store, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        let halted = if store.second { Vec::new() } else { engine().cut_short() };
         let mut me = Self {
             tabs: Vec::new(),
             active: 0,
@@ -327,6 +330,7 @@ impl Shell {
             toast: None,
             works: Vec::new(),
             copies: Vec::new(),
+            halted,
             finder: Finder::default(),
             pictures: HashMap::new(),
             pictured: Default::default(),
@@ -503,6 +507,7 @@ impl Shell {
                     self.steps.insert(job, done);
                 }
             }
+            News::CutShort => self.halted = engine().cut_short(),
             News::Sorted(n) => self.say(tf("Your folder rules sorted {0}.", &[&items(n)]), true, cx),
             News::Saved(copy, name, archive) => {
                 self.copies.retain(|c| c.0 != copy);
@@ -1412,6 +1417,18 @@ impl Shell {
         let label = if to == BIN { t("Deleting") } else { tf("Copying to {0}", &[&name]) };
         let ui = Ui::Window(self.window);
         self.operate(label, what, window, cx, move |step| engine().transfer(kind, &files, Path::new(&to), ui, step));
+    }
+    /// Goes on with a copy that was cut short, or leaves it.
+    pub fn go_on(&mut self, id: &str, on: bool, window: &Window, cx: &mut Context<Self>) {
+        let Some(at) = self.halted.iter().position(|n| n.id == id) else { return };
+        let note = self.halted.remove(at);
+        let name = title(&note.dest.to_string_lossy());
+        if on {
+            self.operate(tf("Copying to {0}", &[&name]), tf("Copied # to {0}.", &[&name]), window, cx, move |step| engine().resume(&note, step));
+        } else {
+            self.run(window, cx, move || engine().leave(&note), |_, _, _, _| {});
+        }
+        cx.notify();
     }
     pub fn dropped_inside(&mut self, d: &Dragged, to: String, window: &mut Window, cx: &mut Context<Self>) {
         self.press = None;

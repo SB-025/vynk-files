@@ -641,5 +641,15 @@
 "Yellow": "Gul",
 "Green": "Grön",
 "Blue": "Blå",
-"Purple": "Lila"
+"Purple": "Lila",
+"Check copies": "Kontrollera kopior",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Läser varje kopia från disken igen och jämför den med originalet. Stora filer tar längre tid att kopiera.",
+"Copying to {0} was cut short.": "Kopieringen till {0} avbröts.",
+"Leave it as it is": "Lämna det som det är",
+"The drive or folder isn't there. Connect it, then continue.": "Enheten eller mappen finns inte där. Anslut den och fortsätt sedan.",
+"This copy can't be continued. Copy the files again.": "Den här kopieringen kan inte fortsätta. Kopiera filerna igen.",
+"There isn't enough free space, or the folder can't be written to.": "Det finns inte tillräckligt med ledigt utrymme, eller så går det inte att skriva i mappen.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "Kopian av ”{0}” var inte som originalet och behölls därför inte. Enheten kan vara på väg att gå sönder.",
+"\"{0}\" is different there by now, so it was left alone.": "”{0}” är annorlunda där nu och lämnades därför i fred.",
+"\"{0}\" couldn't be copied: {1}": "”{0}” kunde inte kopieras: {1}"
 }

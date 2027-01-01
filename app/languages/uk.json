@@ -641,5 +641,15 @@
 "Yellow": "Жовтий",
 "Green": "Зелений",
 "Blue": "Синій",
-"Purple": "Фіолетовий"
+"Purple": "Фіолетовий",
+"Check copies": "Перевіряти копії",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Знову читає кожну копію з диска й порівнює її з оригіналом. Великі файли копіюються довше.",
+"Copying to {0} was cut short.": "Копіювання до {0} перервалося.",
+"Leave it as it is": "Залишити як є",
+"The drive or folder isn't there. Connect it, then continue.": "Диска або папки немає. Підключіть і продовжте.",
+"This copy can't be continued. Copy the files again.": "Це копіювання не можна продовжити. Скопіюйте файли ще раз.",
+"There isn't enough free space, or the folder can't be written to.": "Не вистачає вільного місця, або в папку не можна записувати.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "Копія «{0}» не збіглася з оригіналом, тому її не збережено. Можливо, диск виходить з ладу.",
+"\"{0}\" is different there by now, so it was left alone.": "«{0}» там уже інший, тому його не чіпали.",
+"\"{0}\" couldn't be copied: {1}": "Не вдалося скопіювати «{0}»: {1}"
 }

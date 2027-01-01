@@ -87,7 +87,7 @@ fn main() {
     let store = store::Store::read();
     words::start(args.iter().find_map(|a| a.strip_prefix("--lang=")).unwrap_or(&store.language));
     let (news, mut heard) = futures::channel::mpsc::unbounded();
-    engine::Engine::start(news);
+    engine::Engine::start(news, store.check);
     if let Some(o) = one {
         o.listen();
     }

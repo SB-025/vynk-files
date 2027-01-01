@@ -641,5 +641,15 @@
 "Yellow": "Galben",
 "Green": "Verde",
 "Blue": "Albastru",
-"Purple": "Violet"
+"Purple": "Violet",
+"Check copies": "Verifică copiile",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Citește din nou fiecare copie de pe disc și o compară cu originalul. Fișierele mari se copiază mai greu.",
+"Copying to {0} was cut short.": "Copierea în {0} a fost întreruptă.",
+"Leave it as it is": "Lasă așa cum este",
+"The drive or folder isn't there. Connect it, then continue.": "Unitatea sau folderul nu este acolo. Conectați-o, apoi continuați.",
+"This copy can't be continued. Copy the files again.": "Această copiere nu poate fi continuată. Copiați din nou fișierele.",
+"There isn't enough free space, or the folder can't be written to.": "Nu este destul spațiu liber sau nu se poate scrie în folder.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "Copia fișierului „{0}” nu era la fel ca originalul, așa că nu a fost păstrată. Unitatea ar putea fi defectă.",
+"\"{0}\" is different there by now, so it was left alone.": "„{0}” este acum diferit acolo, așa că a fost lăsat neatins.",
+"\"{0}\" couldn't be copied: {1}": "„{0}” nu a putut fi copiat: {1}"
 }

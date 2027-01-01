@@ -641,5 +641,15 @@
 "Yellow": "Dzeltens",
 "Green": "Zaļš",
 "Blue": "Zils",
-"Purple": "Violets"
+"Purple": "Violets",
+"Check copies": "Pārbaudīt kopijas",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Katru kopiju vēlreiz nolasa no diska un salīdzina ar oriģinālu. Lielu failu kopēšana aizņem vairāk laika.",
+"Copying to {0} was cut short.": "Kopēšana uz {0} tika pārtraukta.",
+"Leave it as it is": "Atstāt, kā ir",
+"The drive or folder isn't there. Connect it, then continue.": "Diska vai mapes nav. Pievienojiet to un tad turpiniet.",
+"This copy can't be continued. Copy the files again.": "Šo kopēšanu nevar turpināt. Kopējiet failus vēlreiz.",
+"There isn't enough free space, or the folder can't be written to.": "Nepietiek brīvas vietas, vai mapē nevar rakstīt.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "“{0}” kopija nesakrita ar oriģinālu, tāpēc tā netika paturēta. Iespējams, disks bojājas.",
+"\"{0}\" is different there by now, so it was left alone.": "“{0}” tur tagad ir citāds, tāpēc tas netika aiztikts.",
+"\"{0}\" couldn't be copied: {1}": "“{0}” nevarēja nokopēt: {1}"
 }

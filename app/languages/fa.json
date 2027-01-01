@@ -641,5 +641,15 @@
 "Yellow": "زرد",
 "Green": "سبز",
 "Blue": "آبی",
-"Purple": "بنفش"
+"Purple": "بنفش",
+"Check copies": "بررسی کپی‌ها",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "هر کپی را دوباره از دیسک می‌خواند و با اصل آن مقایسه می‌کند. کپی کردن فایل‌های بزرگ بیشتر طول می‌کشد.",
+"Copying to {0} was cut short.": "کپی کردن در {0} نیمه‌کاره ماند.",
+"Leave it as it is": "همان‌طور که هست بماند",
+"The drive or folder isn't there. Connect it, then continue.": "درایو یا پوشه آنجا نیست. آن را وصل کنید و بعد ادامه دهید.",
+"This copy can't be continued. Copy the files again.": "این کپی را نمی‌توان ادامه داد. فایل‌ها را دوباره کپی کنید.",
+"There isn't enough free space, or the folder can't be written to.": "فضای خالی کافی نیست یا نمی‌توان در پوشه نوشت.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "کپی «{0}» مانند اصل نبود، پس نگه داشته نشد. شاید درایو در حال خراب شدن است.",
+"\"{0}\" is different there by now, so it was left alone.": "«{0}» اکنون در آنجا فرق کرده است، پس به آن دست زده نشد.",
+"\"{0}\" couldn't be copied: {1}": "«{0}» کپی نشد: {1}"
 }

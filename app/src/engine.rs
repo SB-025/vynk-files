@@ -1,7 +1,7 @@
 //! Between the window and vynk-core. Everything here may take long, so it is called off the window's thread, except where noted.
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,7 @@ use vynk_core::ask::Ask;
 use vynk_core::away::{self, Act};
 use vynk_core::brain::Helper;
 use vynk_core::entry::Entry;
+use vynk_core::fastcopy::{self, Care, Note};
 use vynk_core::index::Index;
 use vynk_core::library::{Library, Version};
 use vynk_core::nearby::{self, Nearby, Question};
@@ -47,6 +48,8 @@ pub enum News {
     /// A job that can be paused.
     Pausable(u32),
     Arrived { from: String, items: usize, folder: Option<PathBuf>, problem: Option<String> },
+    /// A copy was cut short, or is no longer.
+    CutShort,
     /// The program was started once more, for this folder or for none.
     Open(String),
 }
@@ -86,6 +89,8 @@ pub struct Engine {
     pub library: Res<Arc<Library>>,
     pub rules: Rules,
     jobs: Mutex<HashMap<u32, Arc<AtomicU8>>>,
+    /// Whether copies are compared with their originals.
+    pub check: AtomicBool,
 }
 static ENGINE: OnceLock<Engine> = OnceLock::new();
 pub fn engine() -> &'static Engine {
@@ -121,6 +126,11 @@ pub fn data_dir() -> PathBuf {
         Some(p) => p.join("data"),
         None => std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default().join("com.vynk.files").join("library"),
     }
+}
+
+/// Where the notes of running copies are.
+fn copies_dir() -> PathBuf {
+    data_dir().join("copies")
 }
 
 /// What a job has been told; 0 is to go on.
@@ -179,7 +189,7 @@ fn folder_of(s: &Session) -> Res<PathBuf> {
 pub type Step<'a> = &'a (dyn Fn(u64, u64) -> bool + Sync);
 
 impl Engine {
-    pub fn start(news: UnboundedSender<News>) {
+    pub fn start(news: UnboundedSender<News>, check: bool) {
         let dir = data_dir();
         tags::start(dir.join("tags.json"));
         remote::start(dir.join("connections"));
@@ -192,7 +202,7 @@ impl Engine {
         };
         let arrivals = places::places().into_iter().find(|p| p.kind == "downloads").map(|p| p.path).unwrap_or_default();
         let nearby = Nearby::start(dir.join("nearby.json"), arrivals, Arc::new(Door));
-        let e = Self { news, nearby, asked: Mutex::default(), tabs: Mutex::default(), history: History::default(), names: Index::start(roots, left_out), library, rules: Rules::read(dir.join("rules.json")), jobs: Mutex::default() };
+        let e = Self { news, nearby, asked: Mutex::default(), tabs: Mutex::default(), history: History::default(), names: Index::start(roots, left_out), library, rules: Rules::read(dir.join("rules.json")), jobs: Mutex::default(), check: check.into() };
         if ENGINE.set(e).is_err() {
             return;
         }
@@ -514,9 +524,29 @@ impl Engine {
         if kind == Transfer::Copy {
             self.can_pause();
         }
-        let r = self.finish(if kind == Transfer::Move { Kind::Move } else { Kind::Copy }, ops::transfer_fast(kind, items, dest, ui, &mut |a, b| step(a, b)));
+        let r = self.finish(if kind == Transfer::Move { Kind::Move } else { Kind::Copy }, ops::transfer_fast(kind, items, dest, ui, &Care { check: self.check.load(Ordering::Relaxed), notes: Some(copies_dir()) }, &mut |a, b| step(a, b)));
         self.refresh_all();
+        if r.is_err() && kind == Transfer::Copy {
+            self.tell(News::CutShort);
+        }
         r
+    }
+    /// The copies that were cut short by a crash, a power cut or a drive that was pulled out. Quick.
+    pub fn cut_short(&self) -> Vec<Note> {
+        fastcopy::cut_short(&copies_dir())
+    }
+    pub fn resume(&self, note: &Note, step: Step) -> Res<Outcome> {
+        let _busy = Busy::new();
+        self.can_pause();
+        let r = self.finish(Kind::Copy, fastcopy::resume(note, &copies_dir(), &mut |a, b| step(a, b)));
+        self.refresh_all();
+        self.tell(News::CutShort);
+        r
+    }
+    pub fn leave(&self, note: &Note) {
+        let _busy = Busy::new();
+        fastcopy::forget(note, &copies_dir());
+        self.refresh_all();
     }
     /// Copies or moves what is chosen in one pane into the folder of another.
     pub fn send_to(&self, s: &Session, ids: &[u32], to: &Session, kind: Transfer, ui: Ui, step: Step) -> Res<Outcome> {

@@ -641,5 +641,15 @@
 "Yellow": "Geel",
 "Green": "Groen",
 "Blue": "Blou",
-"Purple": "Pers"
+"Purple": "Pers",
+"Check copies": "Kontroleer kopieë",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Lees elke kopie weer van die skyf af en vergelyk dit met die oorspronklike. Groot lêers neem langer om te kopieer.",
+"Copying to {0} was cut short.": "Die kopiëring na {0} is onderbreek.",
+"Leave it as it is": "Los dit soos dit is",
+"The drive or folder isn't there. Connect it, then continue.": "Die skyf of vouer is nie daar nie. Koppel dit en gaan dan voort.",
+"This copy can't be continued. Copy the files again.": "Hierdie kopiëring kan nie voortgesit word nie. Kopieer die lêers weer.",
+"There isn't enough free space, or the folder can't be written to.": "Daar is nie genoeg vry spasie nie, of daar kan nie in die vouer geskryf word nie.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "Die kopie van “{0}” was nie soos die oorspronklike nie en is nie behou nie. Die skyf is dalk besig om te faal.",
+"\"{0}\" is different there by now, so it was left alone.": "“{0}” is intussen anders daar en is dus met rus gelaat.",
+"\"{0}\" couldn't be copied: {1}": "“{0}” kon nie gekopieer word nie: {1}"
 }

@@ -211,6 +211,11 @@ impl Shell {
                 s.store.keep_tabs = on;
                 s.store.save();
             }), Some(t("VynK Files starts with the tabs that were open when you closed it. Pinned tabs always come back."))))
+            .child(part("Check copies", tick("check", "Check copies", st.check, |s, on, _, _| {
+                s.store.check = on;
+                s.store.save();
+                crate::engine::engine().check.store(on, std::sync::atomic::Ordering::Relaxed);
+            }), Some(t("Reads every copy back from the disk and compares it with the original. Large files take longer to copy."))))
             .child(part("Open folders with VynK Files", tick("take-over", "Open folders with VynK Files", takes, |s, on, w, cx| s.take_over(on, w, cx)), Some(t("Folders on the desktop and Windows key + E open here instead of in File Explorer. Turn it off at any time to go back."))))
             .child(part("Keyboard shortcuts", plain("change-keys", t("Change…"), true).press(cx.listener(|s, _, w, cx| s.open_keys(w, cx))), Some(t("See all of them, and choose your own keys."))))
             .child(text(t("The two features below look after Desktop, Documents, Downloads, Pictures, Music and Videos. What they store stays on this PC.")).py(px(9.)))

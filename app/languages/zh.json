@@ -641,5 +641,15 @@
 "Yellow": "黄色",
 "Green": "绿色",
 "Blue": "蓝色",
-"Purple": "紫色"
+"Purple": "紫色",
+"Check copies": "检查副本",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "从磁盘重新读取每个副本，并与原文件比较。复制大文件会更久。",
+"Copying to {0} was cut short.": "复制到 {0} 时中断了。",
+"Leave it as it is": "保持现状",
+"The drive or folder isn't there. Connect it, then continue.": "驱动器或文件夹不在。请先连接，然后继续。",
+"This copy can't be continued. Copy the files again.": "无法继续这次复制。请重新复制文件。",
+"There isn't enough free space, or the folder can't be written to.": "可用空间不足，或无法写入该文件夹。",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "“{0}”的副本与原文件不一致，因此没有保留。驱动器可能即将损坏。",
+"\"{0}\" is different there by now, so it was left alone.": "那里的“{0}”现在已经不同，因此没有改动它。",
+"\"{0}\" couldn't be copied: {1}": "无法复制“{0}”：{1}"
 }

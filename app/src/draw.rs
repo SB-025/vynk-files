@@ -915,6 +915,14 @@ impl Shell {
                 cx.notify();
             }))).into_any_element());
         }
+        for n in &self.halted {
+            let press = |on: bool| {
+                let id = n.id.clone();
+                cx.listener(move |s: &mut Shell, _: &ClickEvent, w: &mut Window, cx: &mut Cx| s.go_on(&id, on, w, cx))
+            };
+            let name = title(&n.dest.to_string_lossy());
+            all.push(plate().child(face(tf("Copying to {0} was cut short.", &[&name]))).child(button(SharedString::from(format!("go on {}", n.id)), t("Continue"), true).press(press(true))).child(button(SharedString::from(format!("leave {}", n.id)), t("Leave it as it is"), false).press(press(false))).into_any_element());
+        }
         // Windows shows its own progress for some; those say so with a huge number
         for w in self.works.iter().filter(|w| w.since.elapsed() > Duration::from_millis(400) && w.done < 1 << 63) {
             let job = w.job;

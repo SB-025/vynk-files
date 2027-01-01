@@ -641,5 +641,15 @@
 "Yellow": "ყვითელი",
 "Green": "მწვანე",
 "Blue": "ლურჯი",
-"Purple": "იისფერი"
+"Purple": "იისფერი",
+"Check copies": "ასლების შემოწმება",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "ყოველ ასლს დისკიდან თავიდან კითხულობს და ორიგინალს ადარებს. დიდი ფაილების კოპირებას მეტი დრო სჭირდება.",
+"Copying to {0} was cut short.": "კოპირება შეწყდა: {0}.",
+"Leave it as it is": "დარჩეს როგორც არის",
+"The drive or folder isn't there. Connect it, then continue.": "დისკი ან საქაღალდე იქ არ არის. შეაერთეთ და შემდეგ გააგრძელეთ.",
+"This copy can't be continued. Copy the files again.": "ამ კოპირების გაგრძელება შეუძლებელია. დააკოპირეთ ფაილები თავიდან.",
+"There isn't enough free space, or the folder can't be written to.": "თავისუფალი ადგილი არ კმარა, ან საქაღალდეში ჩაწერა შეუძლებელია.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "„{0}“ ფაილის ასლი ორიგინალს არ დაემთხვა, ამიტომ არ შენარჩუნდა. შესაძლოა, დისკი ფუჭდება.",
+"\"{0}\" is different there by now, so it was left alone.": "„{0}“ იქ უკვე სხვანაირია, ამიტომ ხელი არ ვახლეთ.",
+"\"{0}\" couldn't be copied: {1}": "„{0}“ ვერ დაკოპირდა: {1}"
 }

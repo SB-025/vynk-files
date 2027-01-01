@@ -641,5 +641,15 @@
 "Yellow": "Vàng",
 "Green": "Lục",
 "Blue": "Lam",
-"Purple": "Tím"
+"Purple": "Tím",
+"Check copies": "Kiểm tra bản sao",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Đọc lại từng bản sao từ ổ đĩa và so với bản gốc. Tệp lớn sẽ mất nhiều thời gian sao chép hơn.",
+"Copying to {0} was cut short.": "Việc sao chép vào {0} đã bị gián đoạn.",
+"Leave it as it is": "Cứ để nguyên",
+"The drive or folder isn't there. Connect it, then continue.": "Không thấy ổ đĩa hoặc thư mục. Hãy kết nối rồi tiếp tục.",
+"This copy can't be continued. Copy the files again.": "Không thể tiếp tục lần sao chép này. Hãy sao chép lại các tệp.",
+"There isn't enough free space, or the folder can't be written to.": "Không đủ dung lượng trống, hoặc không ghi được vào thư mục.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "Bản sao của “{0}” không giống bản gốc nên đã không được giữ lại. Ổ đĩa có thể sắp hỏng.",
+"\"{0}\" is different there by now, so it was left alone.": "“{0}” ở đó giờ đã khác nên được để nguyên.",
+"\"{0}\" couldn't be copied: {1}": "Không thể sao chép “{0}”: {1}"
 }

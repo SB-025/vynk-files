@@ -641,5 +641,15 @@
 "Yellow": "Žuta",
 "Green": "Zelena",
 "Blue": "Plava",
-"Purple": "Ljubičasta"
+"Purple": "Ljubičasta",
+"Check copies": "Provjeri kopije",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Svaku kopiju ponovno čita s diska i uspoređuje s izvornikom. Kopiranje velikih datoteka traje dulje.",
+"Copying to {0} was cut short.": "Kopiranje u {0} je prekinuto.",
+"Leave it as it is": "Ostavi kako jest",
+"The drive or folder isn't there. Connect it, then continue.": "Pogona ili mape nema. Priključite ga pa nastavite.",
+"This copy can't be continued. Copy the files again.": "Ovo se kopiranje ne može nastaviti. Ponovno kopirajte datoteke.",
+"There isn't enough free space, or the folder can't be written to.": "Nema dovoljno slobodnog mjesta ili se u mapu ne može pisati.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "Kopija „{0}” nije bila jednaka izvorniku pa nije zadržana. Pogon se možda kvari.",
+"\"{0}\" is different there by now, so it was left alone.": "„{0}” je ondje sada drukčiji pa nije diran.",
+"\"{0}\" couldn't be copied: {1}": "„{0}” nije bilo moguće kopirati: {1}"
 }

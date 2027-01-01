@@ -641,5 +641,15 @@
 "Yellow": "Žltá",
 "Green": "Zelená",
 "Blue": "Modrá",
-"Purple": "Fialová"
+"Purple": "Fialová",
+"Check copies": "Kontrolovať kópie",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Každú kópiu znova prečíta z disku a porovná s originálom. Kopírovanie veľkých súborov trvá dlhšie.",
+"Copying to {0} was cut short.": "Kopírovanie do {0} bolo prerušené.",
+"Leave it as it is": "Nechať tak, ako to je",
+"The drive or folder isn't there. Connect it, then continue.": "Disk alebo priečinok tam nie je. Pripojte ho a potom pokračujte.",
+"This copy can't be continued. Copy the files again.": "V tomto kopírovaní sa nedá pokračovať. Skopírujte súbory znova.",
+"There isn't enough free space, or the folder can't be written to.": "Nie je dosť voľného miesta alebo sa do priečinka nedá zapisovať.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "Kópia „{0}“ sa nezhodovala s originálom, preto nebola ponechaná. Disk možno zlyháva.",
+"\"{0}\" is different there by now, so it was left alone.": "„{0}“ je tam medzitým iný, preto zostal bez zmeny.",
+"\"{0}\" couldn't be copied: {1}": "„{0}“ sa nepodarilo skopírovať: {1}"
 }

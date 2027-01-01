@@ -641,5 +641,15 @@
 "Yellow": "Kuning",
 "Green": "Hijau",
 "Blue": "Biru",
-"Purple": "Ungu"
+"Purple": "Ungu",
+"Check copies": "Periksa salinan",
+"Reads every copy back from the disk and compares it with the original. Large files take longer to copy.": "Membaca ulang setiap salinan dari disk dan membandingkannya dengan aslinya. File besar lebih lama disalin.",
+"Copying to {0} was cut short.": "Penyalinan ke {0} terputus.",
+"Leave it as it is": "Biarkan seperti ini",
+"The drive or folder isn't there. Connect it, then continue.": "Drive atau folder tidak ada. Hubungkan, lalu lanjutkan.",
+"This copy can't be continued. Copy the files again.": "Penyalinan ini tidak bisa dilanjutkan. Salin lagi filenya.",
+"There isn't enough free space, or the folder can't be written to.": "Ruang kosong tidak cukup, atau folder tidak bisa ditulisi.",
+"The copy of \"{0}\" wasn't like the original, so it wasn't kept. The drive may be failing.": "Salinan “{0}” tidak sama dengan aslinya, jadi tidak disimpan. Drive mungkin mulai rusak.",
+"\"{0}\" is different there by now, so it was left alone.": "“{0}” di sana sekarang berbeda, jadi dibiarkan saja.",
+"\"{0}\" couldn't be copied: {1}": "“{0}” tidak bisa disalin: {1}"
 }
